@@ -1,5 +1,15 @@
 const DEFAULT_ADMIN_EMAILS = ['ghgirard@atlasinstitute.ca'];
 
+// Team members who receive vacation notifications (everyone except Joy Pavelich).
+// Override with MMC_VACATION_EMAILS in the environment if this list changes.
+const DEFAULT_VACATION_EMAILS = [
+  'couwright@atlasinstitute.ca', // Courtney Wright
+  'kkung@atlasinstitute.ca', // Krystle Kung
+  'memclean@atlasinstitute.ca', // Meagan McLean
+  'lknarr@atlasinstitute.ca', // Lori-Anne Knarr
+  'ghgirard@atlasinstitute.ca' // Ghislain Girard
+];
+
 const TEAM_MEMBER_NAMES = {
   1: ['courtney wright'],
   2: ['ghislain girard'],
@@ -39,11 +49,21 @@ const escapeHtml = (value) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
-const parseEmailList = (value) =>
-  String(value || '')
+// Accepts "a@b.ca, c@d.ca" and also pasted formats like
+// "Courtney Wright" <couwright@atlasinstitute.ca>, de-duplicating as it goes.
+const parseEmailList = (value) => {
+  const emails = String(value || '')
     .split(',')
-    .map((email) => email.trim().toLowerCase())
+    .map((entry) => {
+      const bracketed = entry.match(/<([^>]+)>/);
+      const candidate = (bracketed ? bracketed[1] : entry).trim().replace(/^["']|["']$/g, '');
+      const match = candidate.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+      return match ? match[0].toLowerCase() : '';
+    })
     .filter(Boolean);
+
+  return [...new Set(emails)];
+};
 
 const formatAddedOn = () =>
   new Intl.DateTimeFormat('en-CA', {
@@ -52,11 +72,16 @@ const formatAddedOn = () =>
     timeZone: 'America/Toronto'
   }).format(new Date());
 
-const buildEmailHtml = ({ title, eventDate, createdByName, addedOn, calendarUrl, isUpdate }) => `
+const buildEmailHtml = ({ title, eventDate, createdByName, addedOn, calendarUrl, isUpdate, isVacation }) => `
   <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1f2937; line-height: 1.6;">
-    <h2 style="margin: 0 0 8px; color: #1d4ed8;">${isUpdate ? 'Updated MMC Calendar entry' : 'New MMC Calendar entry'}</h2>
-    <p style="margin: 0 0 20px;">${isUpdate ? 'An entry in the MMC Calendar has been updated.' : 'A new entry has been added to the MMC Calendar.'}</p>
+    <h2 style="margin: 0 0 8px; color: #1d4ed8;">${isVacation ? 'New vacation on the MMC Calendar' : isUpdate ? 'Updated MMC Calendar entry' : 'New MMC Calendar entry'}</h2>
+    <p style="margin: 0 0 20px;">${isVacation ? 'A vacation has been added to the MMC Calendar.' : isUpdate ? 'An entry in the MMC Calendar has been updated.' : 'A new entry has been added to the MMC Calendar.'}</p>
     <table cellpadding="0" cellspacing="0" style="border-collapse: collapse; width: 100%; max-width: 560px;">
+      ${isVacation ? `
+      <tr>
+        <td style="padding: 8px 12px; background: #eff6ff; border: 1px solid #dbeafe; font-weight: 600; width: 140px;">Entry type</td>
+        <td style="padding: 8px 12px; border: 1px solid #dbeafe;">Vacation</td>
+      </tr>` : ''}
       <tr>
         <td style="padding: 8px 12px; background: #eff6ff; border: 1px solid #dbeafe; font-weight: 600; width: 140px;">Title</td>
         <td style="padding: 8px 12px; border: 1px solid #dbeafe;">${escapeHtml(title)}</td>
@@ -104,6 +129,28 @@ module.exports = async (req, res) => {
     return res.status(401).json({ error: 'Missing access token' });
   }
 
+  // Tracks the task whose vacation-email claim we hold, so a failure can release it.
+  let vacationClaimTaskId = null;
+
+  const releaseVacationClaim = async () => {
+    if (!vacationClaimTaskId) return;
+    try {
+      await fetch(`${supabaseUrl}/rest/v1/tasks?id=eq.${encodeURIComponent(vacationClaimTaskId)}`, {
+        method: 'PATCH',
+        headers: {
+          apikey: supabaseAnonKey,
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ last_email_sent: null })
+      });
+    } catch (error) {
+      console.error('Failed to release vacation email claim:', error);
+    } finally {
+      vacationClaimTaskId = null;
+    }
+  };
+
   try {
     const userResponse = await fetch(`${supabaseUrl}/auth/v1/user`, {
       headers: {
@@ -126,8 +173,9 @@ module.exports = async (req, res) => {
       ? parseEmailList(process.env.MMC_ADMIN_EMAILS)
       : DEFAULT_ADMIN_EMAILS;
 
-    const { title, eventDate, createdByName, action, taskId } = req.body || {};
+    const { title, eventDate, createdByName, action, taskId, kind } = req.body || {};
     const isUpdate = action === 'updated';
+    const isVacation = kind === 'vacation';
 
     if (!title || !String(title).trim()) {
       return res.status(400).json({ error: 'Missing task title' });
@@ -148,7 +196,7 @@ module.exports = async (req, res) => {
     }
 
     const taskResponse = await fetch(
-      `${supabaseUrl}/rest/v1/tasks?id=eq.${encodeURIComponent(taskId)}&select=created_by`,
+      `${supabaseUrl}/rest/v1/tasks?id=eq.${encodeURIComponent(taskId)}&select=created_by,last_email_sent,category`,
       {
         headers: {
           apikey: supabaseAnonKey,
@@ -172,14 +220,59 @@ module.exports = async (req, res) => {
       return res.status(403).json({ error: 'Only the task creator can send this notification' });
     }
 
+    // The team-wide vacation audience is only for actual Vacation entries.
+    if (isVacation && !String(tasks[0].category || '').toLowerCase().startsWith('vacation')) {
+      return res.status(400).json({ error: 'This entry is not a vacation' });
+    }
+
     const resendApiKey = process.env.RESEND_API_KEY;
     if (!resendApiKey) {
       console.error('Missing RESEND_API_KEY environment variable');
       return res.status(500).json({ error: 'Email service is not configured' });
     }
 
-    const recipientsFromEnv = parseEmailList(process.env.MMC_NOTIFICATION_EMAILS);
-    const recipients = recipientsFromEnv.length > 0 ? recipientsFromEnv : adminEmails;
+    // Vacation emails are automatic: claim the send so retries/double-clicks
+    // cannot produce a second email for the same entry.
+    if (isVacation) {
+      if (tasks[0].last_email_sent) {
+        return res.status(200).json({ success: true, duplicate: true, recipients: [] });
+      }
+
+      const claimResponse = await fetch(
+        `${supabaseUrl}/rest/v1/tasks?id=eq.${encodeURIComponent(taskId)}&last_email_sent=is.null`,
+        {
+          method: 'PATCH',
+          headers: {
+            apikey: supabaseAnonKey,
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+            Prefer: 'return=representation'
+          },
+          body: JSON.stringify({ last_email_sent: new Date().toISOString() })
+        }
+      );
+
+      const claimed = await claimResponse.json().catch(() => []);
+
+      if (!claimResponse.ok) {
+        // Could not mark the entry as emailed - do not send, we cannot de-dupe.
+        console.error('Failed to claim vacation email:', claimResponse.status, claimed);
+        return res.status(502).json({ error: 'Could not record the notification, no email was sent' });
+      }
+
+      if (!Array.isArray(claimed) || claimed.length === 0) {
+        // Another request claimed it first (double click / retry).
+        return res.status(200).json({ success: true, duplicate: true, recipients: [] });
+      }
+
+      vacationClaimTaskId = taskId;
+    }
+
+    const recipientsFromEnv = parseEmailList(
+      isVacation ? process.env.MMC_VACATION_EMAILS : process.env.MMC_NOTIFICATION_EMAILS
+    );
+    const defaultRecipients = isVacation ? DEFAULT_VACATION_EMAILS : adminEmails;
+    const recipients = recipientsFromEnv.length > 0 ? recipientsFromEnv : defaultRecipients;
 
     const addedOn = formatAddedOn();
     const safeTitle = String(title).trim();
@@ -195,14 +288,17 @@ module.exports = async (req, res) => {
     }
 
     const from = process.env.MMC_FROM_EMAIL || 'MMC Calendar <onboarding@resend.dev>';
-    const subject = `${isUpdate ? 'Updated' : 'New'} MMC Calendar entry: ${safeTitle}`;
+    const subject = isVacation
+      ? `Vacation added to MMC Calendar: ${safeTitle}`
+      : `${isUpdate ? 'Updated' : 'New'} MMC Calendar entry: ${safeTitle}`;
     const html = buildEmailHtml({
       title: safeTitle,
       eventDate: safeEventDate,
       createdByName: safeCreatedByName,
       addedOn,
       calendarUrl,
-      isUpdate
+      isUpdate,
+      isVacation
     });
 
     // Send one email per recipient so member addresses are not exposed to each other
@@ -226,6 +322,7 @@ module.exports = async (req, res) => {
 
     if (!emailResponse.ok) {
       console.error('Resend error:', emailResult);
+      await releaseVacationClaim();
       return res.status(502).json({
         error: emailResult.message || 'Failed to send notification email'
       });
@@ -237,6 +334,7 @@ module.exports = async (req, res) => {
     });
   } catch (error) {
     console.error('Unexpected notification error:', error);
+    await releaseVacationClaim();
     return res.status(500).json({ error: 'Unexpected error sending notification' });
   }
 };

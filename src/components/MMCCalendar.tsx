@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { ChevronLeft, ChevronRight, Plus, X, User, Calendar, Clock, UserCheck, Search, Download, Repeat } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 
@@ -271,6 +271,8 @@ const MMCCalendar = () => {
   const [selectedFilters, setSelectedFilters] = useState<{ [key: string]: boolean }>({});
   const [selectedTeamMember, setSelectedTeamMember] = useState<number | null>(null);
   const [showNewEntryModal, setShowNewEntryModal] = useState(false);
+  const [isSavingNewTask, setIsSavingNewTask] = useState(false);
+  const savingNewTaskRef = useRef(false);
   const [notifyEveryone, setNotifyEveryone] = useState(false);
   const [showTaskModal, setShowTaskModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
@@ -1539,7 +1541,13 @@ const MMCCalendar = () => {
     return task.time ? `${dateLabel} at ${task.time}` : dateLabel;
   };
 
-  const sendTaskNotificationEmail = async (task: any, actorName: string, action: 'created' | 'updated' = 'created') => {
+  const sendTaskNotificationEmail = async (
+    task: any,
+    actorName: string,
+    action: 'created' | 'updated' = 'created',
+    kind: 'task' | 'vacation' = 'task',
+    silent = false
+  ) => {
     try {
       const { data: { session } } = await supabase.auth.getSession();
 
@@ -1559,7 +1567,8 @@ const MMCCalendar = () => {
           title: task.title,
           eventDate: formatTaskEventDate(task),
           createdByName: actorName,
-          action
+          action,
+          kind
         })
       });
 
@@ -1569,7 +1578,12 @@ const MMCCalendar = () => {
         throw new Error(result.error || 'Failed to send notification email');
       }
 
-      showNotification('success', `Notification email sent to ${result.recipients?.length || 0} recipient(s).`);
+      // Server already sent this one (retry / double submit) - stay quiet.
+      if (result.duplicate) return;
+
+      if (!silent) {
+        showNotification('success', `Notification email sent to ${result.recipients?.length || 0} recipient(s).`);
+      }
     } catch (err) {
       console.error('Notification email error:', err);
       showNotification('warning', `Task saved, but the notification email could not be sent: ${err instanceof Error ? err.message : err}`);
@@ -1893,6 +1907,11 @@ const MMCCalendar = () => {
   };
 
   const handleSaveNewTask = async () => {
+    // Guard against double submits (double-click can insert twice and email twice)
+    if (savingNewTaskRef.current) return;
+    savingNewTaskRef.current = true;
+    setIsSavingNewTask(true);
+
     try {
       setLoading(true);
 
@@ -2083,12 +2102,19 @@ const MMCCalendar = () => {
         });
       }
 
-      // Send the email notification if requested by the task creator
-      if (notifyEveryone && data && data[0] && isTaskCreator(data[0].created_by)) {
-        await sendTaskNotificationEmail(
-          data[0],
-          teamMembers.find(m => m.id === data[0].created_by)?.name || 'Unknown'
-        );
+      // Send the email notification if requested by the task creator.
+      // Vacations notify the team automatically, without ticking the box.
+      const createdTask = data?.[0];
+
+      if (createdTask && isTaskCreator(createdTask.created_by)) {
+        const actorName = teamMembers.find(m => m.id === createdTask.created_by)?.name || 'Unknown';
+        const isVacationEntry = String(createdTask.category || '').toLowerCase().startsWith('vacation');
+
+        if (isVacationEntry) {
+          await sendTaskNotificationEmail(createdTask, actorName, 'created', 'vacation', true);
+        } else if (notifyEveryone) {
+          await sendTaskNotificationEmail(createdTask, actorName);
+        }
       }
 
       setNotifyEveryone(false);
@@ -2100,6 +2126,8 @@ const MMCCalendar = () => {
       console.error('Unexpected error:', err);
       showNotification('error', `Unexpected error: ${err}`);
     } finally {
+      savingNewTaskRef.current = false;
+      setIsSavingNewTask(false);
       setLoading(false);
     }
   };
@@ -5743,6 +5771,11 @@ const MMCCalendar = () => {
                 </button>
               </div>
             </div>
+            {String(newTask.category || '').toLowerCase().startsWith('vacation') && (
+              <p className="mb-3 -mt-2 text-xs text-gray-500">
+                Saving this vacation automatically emails the team (everyone except Joy).
+              </p>
+            )}
             <div className="space-y-3">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Title</label>
@@ -6503,10 +6536,10 @@ const MMCCalendar = () => {
               </button>
               <button
                 onClick={handleSaveNewTask}
-                disabled={!newTask.title.trim()}
+                disabled={!newTask.title.trim() || isSavingNewTask}
                 className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Save Task
+                {isSavingNewTask ? 'Saving…' : 'Save Task'}
               </button>
             </div>
           </div>
