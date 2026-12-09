@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { ChevronLeft, ChevronRight, Plus, X, User, Calendar, Clock, UserCheck, Search, Download, Repeat, Eye, FilePlus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, X, User, Calendar, Clock, UserCheck, Search, Download, Repeat } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 
 const priorityConfig: { [key: string]: { color: string, icon: string, label: string } } = {
@@ -224,7 +224,6 @@ const MMCCalendar = () => {
   const [showLateHours, setShowLateHours] = useState(false);
   const [upcomingReminders, setUpcomingReminders] = useState<any[]>([]);
   const [dismissedReminders, setDismissedReminders] = useState<any[]>([]);
-  const [reminderNotifications, setReminderNotifications] = useState<any[]>([]);
   const [showMonthYearPicker, setShowMonthYearPicker] = useState(false);
   const [showDayPicker, setShowDayPicker] = useState(false);
   const [dayPickerMonth, setDayPickerMonth] = useState<Date>(() => new Date());
@@ -302,20 +301,13 @@ const MMCCalendar = () => {
   const [showSearchInput, setShowSearchInput] = useState(false);
   const [dragOverDate, setDragOverDate] = useState<number | null>(null);
   const [showExportMenu, setShowExportMenu] = useState(false);
-  const [showDrawer, setShowDrawer] = useState(false);
-  const [showPersonalTasks, setShowPersonalTasks] = useState(false);
   const [showActivitiesDrawer, setShowActivitiesDrawer] = useState(false);
-  const [showRemindersDrawer, setShowRemindersDrawer] = useState(false);
-  const [isDrawerClosing, setIsDrawerClosing] = useState(false);
   const [isActivitiesDrawerClosing, setIsActivitiesDrawerClosing] = useState(false);
-  const [isRemindersDrawerClosing, setIsRemindersDrawerClosing] = useState(false);
   const [recentActivities, setRecentActivities] = useState<any[]>([]);
   const [activitiesLoaded, setActivitiesLoaded] = useState(false);
   const [preSelectedDate, setPreSelectedDate] = useState<{ date: number, month: number, year: number } | null>(null);
   const [deletedInstances, setDeletedInstances] = useState<Set<string>>(new Set());
   const [editMode, setEditMode] = useState<'single' | 'all'>('single'); // For recurring task editing
-  const [hoveredDay, setHoveredDay] = useState<{ date: number, month: number, year: number } | null>(null);
-  const [hoverTimeout, setHoverTimeout] = useState<NodeJS.Timeout | null>(null);
   const [showMobileNotification, setShowMobileNotification] = useState(false);
   const [categories, setCategories] = useState<any[]>([]);
   const [showCustomCategoryModal, setShowCustomCategoryModal] = useState(false);
@@ -347,7 +339,6 @@ const MMCCalendar = () => {
   const [highlightPhase, setHighlightPhase] = useState<'appearing' | 'glowing' | 'disappearing' | null>(null);
   const [highlightedToday, setHighlightedToday] = useState<boolean>(false);
   const [todayHighlightPhase, setTodayHighlightPhase] = useState<'appearing' | 'glowing' | 'disappearing' | null>(null);
-  const [showPersonalReminders, setShowPersonalReminders] = useState(false);
 
   // Custom notification system
   const [notifications, setNotifications] = useState<Array<{
@@ -1234,15 +1225,6 @@ const MMCCalendar = () => {
       });
       return updatedTasks;
     });
-
-    // Update reminder notifications (this is for browser notifications, not the drawer lists)
-    setReminderNotifications(prev =>
-      prev.map(reminder =>
-        reminder.id === reminderId
-          ? { ...reminder, dismissed: true }
-          : reminder
-      )
-    );
   };
 
   const handleReminderClick = (reminder: any) => {
@@ -1251,7 +1233,6 @@ const MMCCalendar = () => {
     if (task) {
       setSelectedTask(ensureCompleteTaskData(task));
       setShowTaskModal(true);
-      setShowRemindersDrawer(false); // Close the reminders drawer
     }
   };
 
@@ -1302,72 +1283,12 @@ const MMCCalendar = () => {
   };
 
 
-  const showReminderNotification = (reminder: any) => {
-    if ('Notification' in window) {
-      if (Notification.permission === 'granted') {
-        try {
-          new Notification(`Reminder: ${reminder.taskTitle}`, {
-            body: reminder.reminderName ? `${reminder.reminderName} - Task is due ${reminder.taskDate.toLocaleDateString()}` : `Task is due ${reminder.taskDate.toLocaleDateString()}`,
-            icon: '/favicon.ico',
-            tag: `reminder-${reminder.id}` // Prevent duplicate notifications
-          });
-        } catch (error) {
-          console.error('Error showing notification:', error);
-        }
-      } else if (Notification.permission === 'default') {
-        Notification.requestPermission().then(permission => {
-          if (permission === 'granted') {
-            new Notification(`Reminder: ${reminder.taskTitle}`, {
-              body: reminder.reminderName ? `${reminder.reminderName} - Task is due ${reminder.taskDate.toLocaleDateString()}` : `Task is due ${reminder.taskDate.toLocaleDateString()}`,
-              icon: '/favicon.ico',
-              tag: `reminder-${reminder.id}`
-            });
-          }
-        });
-      }
-    }
-  };
-
   // Reminder management useEffect
   useEffect(() => {
-    // Request notification permission
-    if ('Notification' in window && Notification.permission === 'default') {
-      Notification.requestPermission();
-    }
-
     // Update upcoming reminders
     const reminders = getUpcomingReminders();
     setUpcomingReminders(reminders.upcoming);
     setDismissedReminders(reminders.past);
-
-    // Check for due reminders every minute
-    const interval = setInterval(() => {
-      const now = new Date();
-      const currentReminders = getUpcomingReminders();
-
-      // Check for due reminders in both upcoming and past sections
-      const allReminders = [...currentReminders.upcoming, ...currentReminders.past];
-      const dueReminders = allReminders.filter(reminder =>
-        reminder.reminderTime <= now &&
-        !reminder.dismissed &&
-        (!reminder.snoozedUntil || reminder.snoozedUntil <= now)
-      );
-
-      // Only show notifications for reminders we haven't already notified about
-      dueReminders.forEach(reminder => {
-        const alreadyNotified = reminderNotifications.some(notif => notif.id === reminder.id);
-        if (!alreadyNotified) {
-          showReminderNotification(reminder);
-          setReminderNotifications(prev => [...prev, reminder]);
-        }
-      });
-
-      // Update upcoming reminders
-      setUpcomingReminders(currentReminders.upcoming);
-      setDismissedReminders(currentReminders.past);
-    }, 60000);
-
-    return () => clearInterval(interval);
   }, [allTasksWithRecurring]);
 
   // Update reminders when tasks change
@@ -1376,31 +1297,6 @@ const MMCCalendar = () => {
     setUpcomingReminders(reminders.upcoming);
     setDismissedReminders(reminders.past);
   }, [allTasksWithRecurring]);
-
-  // Update page title with past due reminder indicator
-  useEffect(() => {
-    const originalTitle = "MMC Calendar";
-    if (dismissedReminders.length > 0) {
-      document.title = `🔔 (${dismissedReminders.length}) ${originalTitle}`;
-    } else {
-      document.title = originalTitle;
-    }
-
-    // Cleanup function to restore original title when component unmounts
-    return () => {
-      document.title = originalTitle;
-    };
-  }, [dismissedReminders]);
-
-  // Cleanup hover timeout on unmount
-  useEffect(() => {
-    return () => {
-      if (hoverTimeout) {
-        clearTimeout(hoverTimeout);
-      }
-    };
-  }, [hoverTimeout]);
-
 
   const getTasksForDate = useCallback((date: number) => {
     const currentMonth = currentDate.getMonth();
@@ -1417,46 +1313,23 @@ const MMCCalendar = () => {
       task.assignee === selectedTeamMember // Backward compatibility
     );
 
-    // Group tasks by type for proper ordering
-    const multiDayTasks: any[] = [];
-    const allDayTasks: any[] = [];
-    const tasksByTime: { [key: string]: any[] } = {};
+    // Order items the same way the sidebar filters are ordered (by category),
+    // then alphabetically by title so the day layout stays stable.
+    const categoryRank = (task: any) => {
+      const index = categories.findIndex(category => category.name === task.category);
+      return index === -1 ? categories.length : index;
+    };
 
-    tasks.forEach(task => {
-      if (task.is_multiday) {
-        multiDayTasks.push(task);
-      } else if (task.is_all_day) {
-        allDayTasks.push(task);
-      } else {
-        const timeKey = task.time || 'no-time';
-        if (!tasksByTime[timeKey]) {
-          tasksByTime[timeKey] = [];
-        }
-        tasksByTime[timeKey].push(task);
-      }
+    return [...tasks].sort((a, b) => {
+      // Keep multi-day items grouped first so their bar rendering stays contiguous
+      if (a.is_multiday !== b.is_multiday) return a.is_multiday ? -1 : 1;
+
+      const rankDifference = categoryRank(a) - categoryRank(b);
+      if (rankDifference !== 0) return rankDifference;
+
+      return (a.title || '').localeCompare(b.title || '');
     });
-
-    // Sort multi-day tasks by title
-    multiDayTasks.sort((a, b) => a.title.localeCompare(b.title));
-
-    // Sort all-day tasks by title
-    allDayTasks.sort((a, b) => a.title.localeCompare(b.title));
-
-    // Sort timed tasks by time, then by title for conflicts
-    const sortedTimedTasks: any[] = [];
-    Object.keys(tasksByTime).sort((a, b) => {
-      if (a === 'no-time') return 1;
-      if (b === 'no-time') return -1;
-      return a.localeCompare(b);
-    }).forEach(timeKey => {
-      const timeTasks = tasksByTime[timeKey];
-      timeTasks.sort((a, b) => a.title.localeCompare(b.title));
-      sortedTimedTasks.push(...timeTasks);
-    });
-
-    // Return multi-day tasks first, then all-day tasks, then timed tasks
-    return [...multiDayTasks, ...allDayTasks, ...sortedTimedTasks];
-  }, [allTasksWithRecurring, selectedFilters, selectedTeamMember, currentDate]);
+  }, [allTasksWithRecurring, selectedFilters, selectedTeamMember, currentDate, categories]);
 
   const getAllFilteredTasks = useCallback(() => {
     let tasks = allTasksWithRecurring.filter(task =>
@@ -1623,8 +1496,9 @@ const MMCCalendar = () => {
 
   // Function to get the display name for a task's category
   const getTaskCategoryDisplayName = (task: any) => {
+    if (!task.category) return 'Uncategorized';
     const config = getCategoryConfig(task.category);
-    return config.display_name || task.type || 'General';
+    return config.display_name || task.type || 'Uncategorized';
   };
 
   // Check if current user is admin (Ghislain Girard - both accounts)
@@ -1928,53 +1802,6 @@ const MMCCalendar = () => {
       end_date: ''
     });
     setShowNewEntryModal(true);
-  };
-
-  const handleDayClick = (day: number) => {
-    // Switch to day view for the clicked day
-    const clickedDate = new Date(currentDate.getFullYear(), currentDate.getMonth(), day);
-    setSelectedDay(clickedDate);
-    setActiveView('Day');
-
-    // Use the robust scroll function
-    scrollDayViewToTop();
-  };
-
-  const handleDayHover = (day: number) => {
-    // Clear any existing timeout
-    if (hoverTimeout) {
-      clearTimeout(hoverTimeout);
-    }
-
-    // Set a new timeout to show the popup after 1000ms
-    const timeout = setTimeout(() => {
-      setHoveredDay({
-        date: day,
-        month: currentDate.getMonth(),
-        year: currentDate.getFullYear()
-      });
-    }, 1000);
-
-    setHoverTimeout(timeout);
-  };
-
-  const handleDayLeave = () => {
-    // Clear the timeout if user leaves before 1000ms
-    if (hoverTimeout) {
-      clearTimeout(hoverTimeout);
-      setHoverTimeout(null);
-    }
-
-    // Hide the popup
-    setHoveredDay(null);
-  };
-
-  const handleDayViewClick = (day: number) => {
-    const clickedDate = new Date(currentDate.getFullYear(), currentDate.getMonth(), day);
-    setSelectedDay(clickedDate);
-    setActiveView('Day');
-    scrollDayViewToTop();
-    setHoveredDay(null); // Hide popup after clicking
   };
 
   const handleNewTaskFromDay = (day: number, event: React.MouseEvent) => {
@@ -3162,53 +2989,6 @@ const MMCCalendar = () => {
     }
   };
 
-  const getUserNotificationCount = () => {
-    if (!loggedInUserTeamMemberId) return 0;
-
-    // Use actual current date for overdue calculation
-    const today = new Date();
-    const currentYear = today.getFullYear();
-    const currentMonth = today.getMonth();
-    const currentDay = today.getDate();
-
-    const userTasks = allTasksWithRecurring.filter(task =>
-      task.status !== 'deleted' &&
-      task.status !== 'completed' &&
-      ((task.assignees && task.assignees.includes(loggedInUserTeamMemberId)) ||
-        task.assignee === loggedInUserTeamMemberId)
-    );
-
-    const overdueTasks = userTasks.filter(task => {
-      const taskDate = new Date(task.year, task.month, task.date);
-      const todayDate = new Date(currentYear, currentMonth, currentDay);
-      return taskDate < todayDate;
-    });
-
-    const highPriorityTasks = userTasks.filter(task => {
-      if (task.priority !== 'high') return false;
-
-      const taskDate = new Date(task.year, task.month, task.date);
-      const todayDate = new Date(currentYear, currentMonth, currentDay);
-      const isOverdue = taskDate < todayDate;
-
-      // Only show high priority tasks from viewed month
-      const viewedYear = currentDate.getFullYear();
-      const viewedMonth = currentDate.getMonth();
-      const isViewedMonth = task.year === viewedYear && task.month === viewedMonth;
-
-      return !isOverdue && isViewedMonth;
-    });
-
-    // Combine overdue and high priority tasks, removing duplicates
-    const uniqueTasks = new Set([
-      ...overdueTasks.map(task => task.id),
-      ...highPriorityTasks.map(task => task.id)
-    ]);
-
-
-    return uniqueTasks.size;
-  };
-
   const getPersonalOverdueTasks = useCallback(() => {
     if (!loggedInUserTeamMemberId) return [];
 
@@ -3272,23 +3052,6 @@ const MMCCalendar = () => {
       return dateA.getTime() - dateB.getTime();
     });
   }, [allTasksWithRecurring, loggedInUserTeamMemberId]);
-
-  const getGeneralNotificationCount = () => {
-    const overdueTasks = getOverdueTasks();
-    const highPriorityTasks = getHighPriorityTasks();
-
-    // Combine overdue and high priority tasks, removing duplicates
-    const uniqueTasks = new Set([
-      ...overdueTasks.map(task => task.id),
-      ...highPriorityTasks.map(task => task.id)
-    ]);
-
-    const today = new Date();
-    const todayDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-
-
-    return uniqueTasks.size;
-  };
 
   const days = getDaysInMonth(currentDate);
   const today = new Date().getDate();
@@ -3625,9 +3388,6 @@ const MMCCalendar = () => {
   };
 
   const handleMonthlyPriorityClick = (priority: string) => {
-    // Switch to Priority view
-    setActiveView('Priority');
-
     // Start the highlight animation sequence
     setHighlightedColumn(priority);
     setHighlightPhase('appearing');
@@ -3650,9 +3410,6 @@ const MMCCalendar = () => {
   };
 
   const handleMonthlyOverviewClick = (status: string) => {
-    // Switch to Kanban view
-    setActiveView('Kanban');
-
     // Start the highlight animation sequence
     setHighlightedColumn(status);
     setHighlightPhase('appearing');
@@ -4092,29 +3849,11 @@ const MMCCalendar = () => {
     }
   };
 
-  // Drawer closing functions
-  const closeDrawer = () => {
-    setIsDrawerClosing(true);
-    setTimeout(() => {
-      setShowDrawer(false);
-      setShowPersonalTasks(false);
-      setIsDrawerClosing(false);
-    }, 300); // Match animation duration
-  };
-
   const closeActivitiesDrawer = () => {
     setIsActivitiesDrawerClosing(true);
     setTimeout(() => {
       setShowActivitiesDrawer(false);
       setIsActivitiesDrawerClosing(false);
-    }, 300); // Match animation duration
-  };
-
-  const closeRemindersDrawer = () => {
-    setIsRemindersDrawerClosing(true);
-    setTimeout(() => {
-      setShowRemindersDrawer(false);
-      setIsRemindersDrawerClosing(false);
     }, 300); // Match animation duration
   };
 
@@ -4365,25 +4104,19 @@ const MMCCalendar = () => {
             <h3 className="text-sm font-medium text-gray-900 mb-3">Monthly Priority</h3>
             <div className="grid grid-cols-3 gap-2">
               <div
-                className="bg-green-50 rounded-lg p-2 cursor-pointer hover:bg-green-100 transition-colors text-center border border-green-200 border-b-[3px] border-b-green-500"
-                onClick={() => handleMonthlyPriorityClick('low')}
-                title="Click to view in Priority"
+                className="bg-green-50 rounded-lg p-2 text-center border border-green-200 border-b-[3px] border-b-green-500"
               >
                 <div className="text-xl font-bold text-green-600">{lowPriorityCount}</div>
                 <div className="text-[10px] text-gray-600 uppercase tracking-wider">Low</div>
               </div>
               <div
-                className="bg-yellow-50 rounded-lg p-2 cursor-pointer hover:bg-yellow-100 transition-colors text-center border border-yellow-200 border-b-[3px] border-b-yellow-500"
-                onClick={() => handleMonthlyPriorityClick('medium')}
-                title="Click to view in Priority"
+                className="bg-yellow-50 rounded-lg p-2 text-center border border-yellow-200 border-b-[3px] border-b-yellow-500"
               >
                 <div className="text-xl font-bold text-yellow-600">{mediumPriorityCount}</div>
                 <div className="text-[10px] text-gray-600 uppercase tracking-wider">Med</div>
               </div>
               <div
-                className="bg-red-50 rounded-lg p-2 cursor-pointer hover:bg-red-100 transition-colors text-center border border-red-200 border-b-[3px] border-b-red-500"
-                onClick={() => handleMonthlyPriorityClick('high')}
-                title="Click to view in Priority"
+                className="bg-red-50 rounded-lg p-2 text-center border border-red-200 border-b-[3px] border-b-red-500"
               >
                 <div className="text-xl font-bold text-red-600">{highPriorityCount}</div>
                 <div className="text-[10px] text-gray-600 uppercase tracking-wider">High</div>
@@ -4395,33 +4128,25 @@ const MMCCalendar = () => {
             <h3 className="text-sm font-medium text-gray-900 mb-3">Monthly Overview</h3>
             <div className="grid grid-cols-2 gap-3">
               <div
-                className="bg-green-50 rounded-lg p-3 cursor-pointer hover:bg-green-100 transition-colors text-center border border-green-200 border-r-[3px] border-r-green-500"
-                onClick={() => handleMonthlyOverviewClick('planned')}
-                title="Click to view in Kanban"
+                className="bg-green-50 rounded-lg p-3 text-center border border-green-200 border-r-[3px] border-r-green-500"
               >
                 <div className="text-2xl font-bold text-green-600">{upcomingCount}</div>
                 <div className="text-xs text-gray-600">Planned</div>
               </div>
               <div
-                className="bg-yellow-50 rounded-lg p-3 cursor-pointer hover:bg-yellow-100 transition-colors text-center border border-yellow-200 border-r-[3px] border-r-yellow-500"
-                onClick={() => handleMonthlyOverviewClick('in-progress')}
-                title="Click to view in Kanban"
+                className="bg-yellow-50 rounded-lg p-3 text-center border border-yellow-200 border-r-[3px] border-r-yellow-500"
               >
                 <div className="text-2xl font-bold text-yellow-600">{inProgressCount}</div>
                 <div className="text-xs text-gray-600">In Progress</div>
               </div>
               <div
-                className="bg-orange-50 rounded-lg p-3 cursor-pointer hover:bg-orange-100 transition-colors text-center border border-orange-200 border-r-[3px] border-r-orange-500"
-                onClick={() => handleMonthlyOverviewClick('review')}
-                title="Click to view in Kanban"
+                className="bg-orange-50 rounded-lg p-3 text-center border border-orange-200 border-r-[3px] border-r-orange-500"
               >
                 <div className="text-2xl font-bold text-orange-600">{reviewCount}</div>
                 <div className="text-xs text-gray-600">Review</div>
               </div>
               <div
-                className="bg-blue-50 rounded-lg p-3 cursor-pointer hover:bg-blue-100 transition-colors text-center border border-blue-200 border-r-[3px] border-r-blue-500"
-                onClick={() => handleMonthlyOverviewClick('completed')}
-                title="Click to view in Kanban"
+                className="bg-blue-50 rounded-lg p-3 text-center border border-blue-200 border-r-[3px] border-r-blue-500"
               >
                 <div className="text-2xl font-bold text-blue-600">{completedCount}</div>
                 <div className="text-xs text-gray-600">Completed</div>
@@ -4768,25 +4493,6 @@ const MMCCalendar = () => {
                       <span className="text-sm text-gray-600 sm:hidden">
                         {user.user_metadata?.first_name || user.email?.split('@')[0]}
                       </span>
-                      {getUserNotificationCount() > 0 && (
-                        <div
-                          className="relative cursor-pointer hover:scale-105 transition-transform"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setShowPersonalTasks(true);
-                            setShowDrawer(true);
-                            setShowUserMenu(false);
-                            ensureDrawerVisibleOnMobile();
-                          }}
-                          title={`${getUserNotificationCount()} urgent/overdue task${getUserNotificationCount() !== 1 ? 's' : ''} - Click to view`}
-                        >
-                          <div className="w-5 h-5 bg-red-500 rounded-full flex items-center justify-center hover:bg-red-600 transition-colors">
-                            <span className="text-white text-xs font-bold">
-                              {getUserNotificationCount() > 9 ? '9+' : getUserNotificationCount()}
-                            </span>
-                          </div>
-                        </div>
-                      )}
                       <svg className="w-4 h-4 text-gray-400 group-hover:text-gray-600 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
                       </svg>
@@ -4800,35 +4506,6 @@ const MMCCalendar = () => {
                       onMouseLeave={() => setShowUserMenu(false)}
                     >
                       <div className="py-1">
-                        <button
-                          onClick={() => {
-                            setShowPersonalTasks(true);
-                            setShowDrawer(true);
-                            setShowUserMenu(false);
-                            ensureDrawerVisibleOnMobile();
-                          }}
-                          className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 transition-colors flex items-center space-x-2"
-                        >
-                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                          </svg>
-                          <span>Urgent/Overdue Tasks ({getUserNotificationCount()})</span>
-                        </button>
-                        <button
-                          onClick={() => {
-                            setShowPersonalReminders(true);
-                            setShowRemindersDrawer(true);
-                            setShowUserMenu(false);
-                            ensureDrawerVisibleOnMobile();
-                          }}
-                          className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 transition-colors flex items-center space-x-2"
-                        >
-                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
-                          </svg>
-                          <span>Upcoming Reminders ({myUpcomingReminders.length})</span>
-                        </button>
-                        <div className="border-t border-gray-100"></div>
                         <button
                           onClick={() => {
                             setShowPasswordChangeModal(true);
@@ -4860,73 +4537,7 @@ const MMCCalendar = () => {
               {/* Separator */}
               <div className="text-gray-300 text-lg">|</div>
 
-              {/* Reminders Button */}
-              <div className="relative">
-                <button
-                  onClick={user !== 'guest' ? () => {
-                    setShowPersonalReminders(false);
-                    setShowRemindersDrawer(!showRemindersDrawer);
-                    if (!showRemindersDrawer) ensureDrawerVisibleOnMobile();
-                  } : undefined}
-                  className={`relative p-2 rounded-lg transition-colors ${user !== 'guest'
-                    ? 'text-gray-600 hover:text-gray-900 hover:bg-gray-100 cursor-pointer'
-                    : 'text-gray-400 cursor-not-allowed'
-                    }`}
-                  title={user !== 'guest' ? "Reminders" : "Guest users cannot access reminders"}
-                  disabled={user === 'guest'}
-                >
-                  <div className="w-6 h-6 relative">
-                    {/* Bell Icon */}
-                    <svg className="w-full h-full" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
-                    </svg>
-                  </div>
-                  {dismissedReminders.length > 0 && (
-                    <div className="absolute -top-1 -right-1 min-w-5 h-5 bg-orange-500 rounded-full flex items-center justify-center px-1">
-                      <span className="text-xs text-white font-bold">
-                        {dismissedReminders.length}
-                      </span>
-                    </div>
-                  )}
-                </button>
-              </div>
-
-              {/* Drawer Toggle Button */}
-              <button
-                onClick={user !== 'guest' ? () => {
-                  setShowPersonalTasks(false);
-                  setShowDrawer(!showDrawer);
-                  if (!showDrawer) ensureDrawerVisibleOnMobile();
-                } : undefined}
-                className={`relative p-2 rounded-lg transition-colors ${user !== 'guest'
-                  ? 'text-gray-600 hover:text-gray-900 hover:bg-gray-100 cursor-pointer'
-                  : 'text-gray-400 cursor-not-allowed'
-                  }`}
-                title={user !== 'guest' ? "Open task overview" : "Guest users cannot access task overview"}
-                disabled={user === 'guest'}
-              >
-                <div className="w-6 h-6 relative">
-                  {/* Dashboard/Grid Icon */}
-                  <div className="grid grid-cols-2 gap-0.5 w-full h-full">
-                    <div className="bg-current rounded-sm"></div>
-                    <div className="bg-current rounded-sm"></div>
-                    <div className="bg-current rounded-sm"></div>
-                    <div className="bg-current rounded-sm"></div>
-                  </div>
-                </div>
-                {getGeneralNotificationCount() > 0 && (
-                  <div className="absolute -top-1 -right-1 min-w-5 h-5 bg-red-500 rounded-full flex items-center justify-center px-1">
-                    <span className="text-xs text-white font-bold">
-                      {getGeneralNotificationCount()}
-                    </span>
-                  </div>
-                )}
-              </button>
-
-
-
-
-              {/* Tasks Overview Button */}
+              {/* Recent Activities Button */}
               <div className="relative">
                 <button
                   onClick={user !== 'guest' ? () => {
@@ -5025,49 +4636,6 @@ const MMCCalendar = () => {
                 )}
               </div>
 
-              <div className="flex bg-gray-100 rounded-lg p-1">
-                <button
-                  className={`px-2 2xl:px-3 py-1 text-xs 2xl:text-sm rounded-md ${activeView === 'Calendar'
-                    ? 'bg-white text-gray-900 shadow-sm'
-                    : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                  onClick={() => setActiveView('Calendar')}
-                >
-                  <span className="hidden sm:inline">Calendar</span>
-                  <span className="sm:hidden">Cal</span>
-                </button>
-                <button
-                  className={`px-2 2xl:px-3 py-1 text-xs 2xl:text-sm rounded-md ${activeView === 'Day'
-                    ? 'bg-white text-gray-900 shadow-sm'
-                    : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                  onClick={() => setActiveView('Day')}
-                >
-                  <span className="hidden sm:inline">Day</span>
-                  <span className="sm:hidden">Day</span>
-                </button>
-                <button
-                  className={`px-2 2xl:px-3 py-1 text-xs 2xl:text-sm rounded-md ${activeView === 'Priority'
-                    ? 'bg-white text-gray-900 shadow-sm'
-                    : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                  onClick={() => setActiveView('Priority')}
-                >
-                  <span className="hidden sm:inline">Priority</span>
-                  <span className="sm:hidden">Prio</span>
-                </button>
-                <button
-                  className={`px-2 2xl:px-3 py-1 text-xs 2xl:text-sm rounded-md ${activeView === 'Kanban'
-                    ? 'bg-white text-gray-900 shadow-sm'
-                    : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                  onClick={() => setActiveView('Kanban')}
-                >
-                  <span className="hidden sm:inline">Kanban</span>
-                  <span className="sm:hidden">Kan</span>
-                </button>
-              </div>
-
               {user && user !== 'guest' && (
                 <button
                   className="flex items-center space-x-1 2xl:space-x-2 bg-blue-600 text-white px-2 2xl:px-4 py-2 rounded-lg hover:bg-blue-700"
@@ -5144,7 +4712,7 @@ const MMCCalendar = () => {
                   <div
                     key={index}
                     id={day === today && isCurrentMonth ? 'today-calendar-day' : undefined}
-                    className={`border-r border-b border-gray-200 last:border-r-0 p-1 2xl:p-2 min-h-[80px] 2xl:min-h-[120px] relative cursor-pointer hover:bg-gray-50 transition-all duration-500 group ${dragOverDate === day ? 'bg-blue-50 border-blue-300' : ''
+                    className={`border-r border-b border-gray-200 last:border-r-0 p-1 2xl:p-2 min-h-[80px] 2xl:min-h-[120px] relative hover:bg-gray-50 transition-all duration-500 group ${dragOverDate === day ? 'bg-blue-50 border-blue-300' : ''
                       } ${day === today && isCurrentMonth ? 'bg-blue-50' : ''
                       } ${highlightedToday && day === today && isCurrentMonth
                         ? todayHighlightPhase === 'appearing'
@@ -5156,18 +4724,33 @@ const MMCCalendar = () => {
                               : ''
                         : ''
                       }`}
-                    onClick={day && user !== 'guest' ? () => handleDayClick(day) : undefined}
-                    onMouseEnter={day && user !== 'guest' ? () => handleDayHover(day) : undefined}
-                    onMouseLeave={day && user !== 'guest' ? () => handleDayLeave() : undefined}
                     onDragOver={day && user !== 'guest' ? (e) => handleCalendarDragOver(e, day) : undefined}
                     onDragLeave={day && user !== 'guest' ? handleCalendarDragLeave : undefined}
                     onDrop={day && user !== 'guest' ? (e) => handleCalendarDrop(e, day) : undefined}
                   >
                     {day && (
                       <>
-                        <div className={`text-sm font-medium mb-2 ${day === today && isCurrentMonth ? 'text-blue-700' : 'text-gray-900'
-                          }`}>
-                          {day}
+                        <div className="flex items-start justify-between mb-2">
+                          <div className={`text-sm font-medium ${day === today && isCurrentMonth ? 'text-blue-700' : 'text-gray-900'
+                            }`}>
+                            {day}
+                          </div>
+                          <div className="flex items-center space-x-1">
+                            {day === today && isCurrentMonth && (
+                              <span className="w-2 h-2 bg-blue-500 rounded-full" title="Today"></span>
+                            )}
+                            {user !== 'guest' && (
+                              <button
+                                type="button"
+                                onClick={(e) => handleNewTaskFromDay(day, e)}
+                                className="p-0.5 rounded text-gray-400 hover:text-blue-700 hover:bg-blue-100 transition-colors"
+                                title="Create new entry"
+                                aria-label={`Create new entry on day ${day}`}
+                              >
+                                <Plus className="w-3.5 h-3.5 2xl:w-4 2xl:h-4" />
+                              </button>
+                            )}
+                          </div>
                         </div>
                         {/* Multi-day tasks container with negative margin */}
                         {getTasksForDate(day).filter(task => task.is_multiday).length > 0 && (
@@ -5250,17 +4833,12 @@ const MMCCalendar = () => {
                         {/* Regular tasks container with normal spacing */}
                         <div className={`space-y-1 ${getTasksForDate(day).filter(task => task.is_multiday).length > 0 ? 'mt-3' : ''}`}>
                           {getTasksForDate(day).filter(task => !task.is_multiday).map((task, index) => {
-                            // Check for time conflicts
-                            const hasTimeConflict = !task.is_all_day && getTasksForDate(day).filter(t =>
-                              !t.is_all_day && !t.is_multiday && t.time === task.time && t.id !== task.id
-                            ).length > 0;
-
                             return (
                               <div
                                 key={task.id}
                                 className={`text-xs p-1 md:p-2 rounded border ${task.color} cursor-move hover:shadow-sm relative ${task.status === 'completed' ? 'opacity-75' : ''
                                   } ${draggedTask?.id === task.id ? 'opacity-50' : ''} ${task.is_all_day ? 'border-2 border-dashed border-gray-400 bg-opacity-50' : ''
-                                  } ${hasTimeConflict ? 'border-l-4 border-l-red-400' : ''} ${task.status === 'planned' ? 'border-r-[3px] border-r-green-500' :
+                                  } ${task.status === 'planned' ? 'border-r-[3px] border-r-green-500' :
                                     task.status === 'in-progress' ? 'border-r-[3px] border-r-yellow-500' :
                                       task.status === 'review' ? 'border-r-[3px] border-r-orange-500' :
                                         task.status === 'completed' ? 'border-r-[3px] border-r-blue-500' : ''
@@ -5295,13 +4873,6 @@ const MMCCalendar = () => {
                                   }`}>{getTaskCategoryDisplayName(task)}</div>
                                 <div className={`${task.status === 'completed' ? 'text-gray-400' : 'text-gray-500'
                                   }`}>{getAssigneesDisplay(task)}</div>
-                                {task.is_all_day ? (
-                                  <div className={`${task.status === 'completed' ? 'text-gray-400' : 'text-gray-500'
-                                    }`}>All Day</div>
-                                ) : task.time && (
-                                  <div className={`${task.status === 'completed' ? 'text-gray-400' : 'text-gray-500'
-                                    }`}>{task.time}</div>
-                                )}
                                 {task.tags && task.tags.length > 0 && (
                                   <div className="flex flex-wrap gap-0.5 sm:gap-1 mt-1">
                                     {task.tags.slice(0, 2).map((tag: string, index: number) => (
@@ -5321,39 +4892,6 @@ const MMCCalendar = () => {
                             );
                           })}
                         </div>
-                        {/* Hover Popup with Day View and Create Task Options */}
-                        {hoveredDay && hoveredDay.date === day && hoveredDay.month === currentDate.getMonth() && hoveredDay.year === currentDate.getFullYear() && user !== 'guest' && (
-                          <div className="absolute inset-0 bg-white bg-opacity-95 border-2 border-blue-300 rounded-lg shadow-lg z-20 flex flex-col">
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleDayViewClick(day);
-                              }}
-                              className="flex-1 flex flex-col items-center justify-center p-2 hover:bg-blue-50 transition-colors rounded-t-lg border-b border-gray-200"
-                              title="View day details"
-                            >
-                              <Eye className="w-6 h-6 text-blue-600 mb-1" />
-                              <span className="text-xs font-medium text-gray-700">View Day</span>
-                            </button>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleNewTaskFromDay(day, e);
-                              }}
-                              className="flex-1 flex flex-col items-center justify-center p-2 hover:bg-green-50 transition-colors rounded-b-lg"
-                              title="Create new task"
-                            >
-                              <FilePlus className="w-6 h-6 text-green-600 mb-1" />
-                              <span className="text-xs font-medium text-gray-700">New Task</span>
-                            </button>
-                          </div>
-                        )}
-
-
-                        {/* Today indicator */}
-                        {day === today && isCurrentMonth && (
-                          <div className="absolute top-1 right-1 w-2 h-2 bg-blue-500 rounded-full"></div>
-                        )}
                       </>
                     )}
                   </div>
@@ -8166,173 +7704,6 @@ const MMCCalendar = () => {
         </div>
       )}
 
-      {/* Task Overview Drawer */}
-      {showDrawer && (
-        <div className="fixed inset-0 z-50 overflow-hidden">
-          {/* Backdrop */}
-          <div
-            className={`absolute inset-0 bg-black transition-all duration-300 ease-in-out ${isDrawerClosing
-              ? 'bg-opacity-0 animate-[fadeOut_0.3s_ease-in-out_forwards]'
-              : 'bg-opacity-50 animate-[fadeIn_0.3s_ease-in-out_forwards]'
-              }`}
-            onClick={user !== 'guest' ? closeDrawer : undefined}
-          />
-
-          {/* Drawer */}
-          <div
-            data-drawer="true"
-            className={`absolute right-0 top-0 h-full w-full max-w-sm md:w-96 bg-white shadow-xl transform transition-transform duration-300 ease-in-out ${isDrawerClosing
-              ? 'translate-x-full animate-[slideOutRight_0.3s_ease-in-out_forwards]'
-              : 'translate-x-0 animate-[slideInRight_0.3s_ease-in-out_forwards]'
-              }`}>
-            <div className="flex flex-col h-full">
-              {/* Header */}
-              <div className="flex items-center justify-between p-6 border-b border-gray-200 bg-gray-50">
-                <div>
-                  <h2 className="text-xl font-semibold text-gray-900">
-                    {showPersonalTasks ? 'My Tasks' : 'Task Overview'}
-                  </h2>
-                  <p className="text-sm text-gray-500 mt-1">
-                    {showPersonalTasks ? 'Your personal tasks and assignments' : 'Overdue and high priority tasks'}
-                  </p>
-                </div>
-                <button
-                  onClick={user !== 'guest' ? closeDrawer : undefined}
-                  className={`p-2 rounded-lg transition-colors ${user !== 'guest'
-                    ? 'text-gray-400 hover:text-gray-600 hover:bg-gray-100 cursor-pointer'
-                    : 'text-gray-300 cursor-not-allowed'
-                    }`}
-                  disabled={user === 'guest'}
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              {/* Content */}
-              <div className="flex-1 overflow-y-auto p-6 space-y-6">
-                {/* Overdue Tasks */}
-                {(showPersonalTasks ? getPersonalOverdueTasks() : getOverdueTasks()).length > 0 && (
-                  <div>
-                    <div className="flex items-center mb-3">
-                      <div className="w-2 h-2 bg-red-500 rounded-full mr-2"></div>
-                      <h3 className="text-lg font-medium text-gray-900">Overdue Tasks</h3>
-                      <span className="ml-2 px-2 py-1 bg-red-100 text-red-800 text-xs font-medium rounded-full">
-                        {showPersonalTasks ? getPersonalOverdueTasks().length : getOverdueTasks().length}
-                      </span>
-                    </div>
-                    <div className="space-y-3">
-                      {(showPersonalTasks ? getPersonalOverdueTasks() : getOverdueTasks()).map((task) => (
-                        <div
-                          key={task.id}
-                          className={`p-3 bg-red-50 border border-red-200 rounded-lg transition-colors ${user !== 'guest'
-                            ? 'cursor-pointer hover:bg-red-100'
-                            : 'cursor-default'
-                            }`}
-                          onClick={user !== 'guest' ? () => {
-                            setSelectedTask(ensureCompleteTaskData(task));
-                            setShowTaskModal(true);
-                            setShowDrawer(false);
-                          } : undefined}
-                        >
-                          <div className="flex items-start justify-between">
-                            <div className="flex-1">
-                              <h4 className="font-medium text-gray-900 text-sm">{task.title}</h4>
-                              <p className="text-xs text-gray-600 mt-1">{task.description}</p>
-                              <div className="flex items-center mt-2 space-x-2">
-                                <span className={`text-xs px-2 py-1 rounded ${task.color}`}>
-                                  {getTaskCategoryDisplayName(task)}
-                                </span>
-                                <span className="text-xs text-red-600 font-medium">
-                                  {monthNames[task.month]} {task.date}
-                                </span>
-                              </div>
-                            </div>
-                            <div className="ml-2">
-                              <div className={`w-6 h-6 ${teamMembers.find(m => m.id === task.assignee)?.color} rounded-full flex items-center justify-center text-white text-xs font-medium`}>
-                                {teamMembers.find(m => m.id === task.assignee)?.avatar}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* High Priority Tasks */}
-                {(showPersonalTasks ? getPersonalHighPriorityTasks() : getHighPriorityTasks()).length > 0 && (
-                  <div>
-                    <div className="flex items-center mb-3">
-                      <div className="w-2 h-2 bg-orange-500 rounded-full mr-2"></div>
-                      <h3 className="text-lg font-medium text-gray-900">High Priority</h3>
-                      <span className="ml-2 px-2 py-1 bg-orange-100 text-orange-800 text-xs font-medium rounded-full">
-                        {showPersonalTasks ? getPersonalHighPriorityTasks().length : getHighPriorityTasks().length}
-                      </span>
-                    </div>
-                    <div className="space-y-3">
-                      {(showPersonalTasks ? getPersonalHighPriorityTasks() : getHighPriorityTasks()).map((task) => (
-                        <div
-                          key={task.id}
-                          className={`p-3 bg-orange-50 border border-orange-200 rounded-lg transition-colors ${user !== 'guest'
-                            ? 'cursor-pointer hover:bg-orange-100'
-                            : 'cursor-default'
-                            }`}
-                          onClick={user !== 'guest' ? () => {
-                            setSelectedTask(ensureCompleteTaskData(task));
-                            setShowTaskModal(true);
-                            setShowDrawer(false);
-                          } : undefined}
-                        >
-                          <div className="flex items-start justify-between">
-                            <div className="flex-1">
-                              <h4 className="font-medium text-gray-900 text-sm">{task.title}</h4>
-                              <p className="text-xs text-gray-600 mt-1">{task.description}</p>
-                              <div className="flex items-center mt-2 space-x-2">
-                                <span className={`text-xs px-2 py-1 rounded ${task.color}`}>
-                                  {getTaskCategoryDisplayName(task)}
-                                </span>
-                                <span className="text-xs text-orange-600 font-medium">
-                                  {monthNames[task.month]} {task.date}
-                                </span>
-                                <span className="text-xs">🔴</span>
-                              </div>
-                            </div>
-                            <div className="ml-2">
-                              <div className={`w-6 h-6 ${teamMembers.find(m => m.id === task.assignee)?.color} rounded-full flex items-center justify-center text-white text-xs font-medium`}>
-                                {teamMembers.find(m => m.id === task.assignee)?.avatar}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-
-                {/* Empty State */}
-                {(showPersonalTasks ? getPersonalOverdueTasks().length === 0 && getPersonalHighPriorityTasks().length === 0 : getOverdueTasks().length === 0 && getHighPriorityTasks().length === 0) && (
-                  <div className="text-center py-8">
-                    <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                      <div className="w-8 h-8 bg-green-500 rounded-full flex items-center justify-center">
-                        <span className="text-white text-lg">✓</span>
-                      </div>
-                    </div>
-                    <h3 className="text-lg font-medium text-gray-900 mb-2">All caught up!</h3>
-                    <p className="text-gray-500 text-sm">
-                      {showPersonalTasks
-                        ? "No overdue tasks or high priority items assigned to you at the moment."
-                        : "No overdue tasks or high priority items at the moment."
-                      }
-                    </p>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Activities Drawer */}
       {showActivitiesDrawer && user !== 'guest' && (
         <div className="fixed inset-0 z-50 overflow-hidden">
@@ -8460,185 +7831,6 @@ const MMCCalendar = () => {
                       <h3 className="text-lg font-medium text-gray-900 mb-2">All caught up!</h3>
                       <p className="text-gray-500 text-sm">
                         Overdue and high priority tasks will appear here.
-                      </p>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Reminders Drawer */}
-      {showRemindersDrawer && user !== 'guest' && (
-        <div className="fixed inset-0 z-50 overflow-hidden">
-          {/* Backdrop */}
-          <div
-            className={`absolute inset-0 bg-black transition-opacity duration-300 ${isRemindersDrawerClosing
-              ? 'bg-opacity-0 animate-[fadeOut_0.3s_ease-in-out_forwards]'
-              : 'bg-opacity-50 animate-[fadeIn_0.3s_ease-in-out_forwards]'
-              }`}
-            onClick={closeRemindersDrawer}
-          />
-
-          {/* Drawer */}
-          <div
-            data-drawer="true"
-            className={`absolute right-0 top-0 h-full w-full max-w-sm md:w-96 bg-white shadow-xl transform transition-transform duration-300 ease-in-out ${isRemindersDrawerClosing
-              ? 'translate-x-full animate-[slideOutRight_0.3s_ease-in-out_forwards]'
-              : 'translate-x-0 animate-[slideInRight_0.3s_ease-in-out_forwards]'
-              }`}>
-            <div className="flex flex-col h-full">
-              {/* Header */}
-              <div className="flex items-center justify-between p-6 border-b border-gray-200 bg-gray-50">
-                <div>
-                  <h2 className="text-xl font-semibold text-gray-900">
-                    {showPersonalReminders ? 'My Reminders' : 'Reminders'}
-                  </h2>
-                  <p className="text-sm text-gray-500 mt-1">
-                    {showPersonalReminders ? 'Reminders for your assigned tasks' : 'Next 14 days'}
-                  </p>
-                </div>
-                <button
-                  onClick={closeRemindersDrawer}
-                  className="p-2 rounded-lg transition-colors text-gray-400 hover:text-gray-600 hover:bg-gray-100 cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              {/* Content */}
-              <div className="flex-1 overflow-y-auto p-6">
-                <div className="space-y-6">
-                  {/* Past Reminders */}
-                  {(showPersonalReminders ? myPastReminders : dismissedReminders).length > 0 && (
-                    <div className="space-y-3">
-                      <h3 className="text-sm font-medium text-gray-700 mb-3">Past Reminders</h3>
-                      {(showPersonalReminders ? myPastReminders : dismissedReminders).map((reminder) => (
-                        <div
-                          key={reminder.id}
-                          className="p-4 bg-gray-50 border border-gray-200 rounded-lg transition-colors hover:bg-gray-100 cursor-pointer"
-                          onClick={() => handleReminderClick(reminder)}
-                        >
-                          <div className="flex items-start justify-between">
-                            <div className="flex-1">
-                              <h4 className="font-medium text-gray-900 text-sm mb-1">{reminder.taskTitle}</h4>
-                              <p className="text-xs text-gray-600 mb-2">
-                                Due: {reminder.taskDate.toLocaleDateString()}
-                              </p>
-                              <div className="flex items-center space-x-2">
-                                <span className="text-xs text-gray-600 font-medium bg-gray-100 px-2 py-1 rounded">
-                                  {reminder.reminderType === '15min' ? '15 min before' :
-                                    reminder.reminderType === '30min' ? '30 min before' :
-                                      reminder.reminderType === '1hour' ? '1 hour before' :
-                                        reminder.reminderType === '2hours' ? '2 hours before' :
-                                          reminder.reminderType === '1day' ? '1 day before' :
-                                            reminder.reminderType === '2days' ? '2 days before' :
-                                              reminder.reminderType === '1week' ? '1 week before' :
-                                                'Custom reminder'}
-                                </span>
-                                <span className="text-xs text-gray-500">
-                                  {reminder.reminderTime.toLocaleString()}
-                                </span>
-                              </div>
-                            </div>
-                            <div className="flex space-x-1 ml-3">
-                              <button
-                                onClick={async (e) => {
-                                  e.stopPropagation();
-                                  await dismissReminder(reminder.id);
-                                }}
-                                className="p-2 text-gray-400 hover:text-red-600 transition-colors"
-                                title="Dismiss"
-                              >
-                                <X className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </div>
-                          {reminder.reminderName && (
-                            <div className="mt-2 w-full">
-                              <span className="block text-xs text-blue-700 font-medium bg-blue-50 border border-blue-200 px-2 py-1 rounded-lg text-center w-full">
-                                {reminder.reminderName}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Upcoming Reminders */}
-                  {(showPersonalReminders ? myUpcomingReminders : upcomingReminders).length > 0 ? (
-                    <div className="space-y-3">
-                      <h3 className="text-sm font-medium text-gray-700 mb-3">Upcoming Reminders</h3>
-                      {(showPersonalReminders ? myUpcomingReminders : upcomingReminders).map((reminder) => (
-                        <div
-                          key={reminder.id}
-                          className="p-4 bg-blue-50 border border-blue-200 rounded-lg transition-colors hover:bg-blue-100 cursor-pointer"
-                          onClick={() => handleReminderClick(reminder)}
-                        >
-                          <div className="flex items-start justify-between">
-                            <div className="flex-1">
-                              <h4 className="font-medium text-gray-900 text-sm mb-1">{reminder.taskTitle}</h4>
-                              <p className="text-xs text-gray-600 mb-2">
-                                Due: {reminder.taskDate.toLocaleDateString()}
-                              </p>
-                              <div className="flex items-center space-x-2">
-                                <span className="text-xs text-blue-600 font-medium bg-blue-100 px-2 py-1 rounded">
-                                  {reminder.reminderType === '15min' ? '15 min before' :
-                                    reminder.reminderType === '30min' ? '30 min before' :
-                                      reminder.reminderType === '1hour' ? '1 hour before' :
-                                        reminder.reminderType === '2hours' ? '2 hours before' :
-                                          reminder.reminderType === '1day' ? '1 day before' :
-                                            reminder.reminderType === '2days' ? '2 days before' :
-                                              reminder.reminderType === '1week' ? '1 week before' :
-                                                'Custom reminder'}
-                                </span>
-                                <span className="text-xs text-gray-500">
-                                  {reminder.reminderTime.toLocaleString()}
-                                </span>
-                              </div>
-                            </div>
-                            <div className="flex space-x-1 ml-3">
-                              <button
-                                onClick={async (e) => {
-                                  e.stopPropagation();
-                                  await dismissReminder(reminder.id);
-                                }}
-                                className="p-2 text-gray-400 hover:text-red-600 transition-colors"
-                                title="Dismiss"
-                              >
-                                <X className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </div>
-                          {reminder.reminderName && (
-                            <div className="mt-2 w-full">
-                              <span className="block text-xs text-blue-700 font-medium bg-blue-50 border border-blue-200 px-2 py-1 rounded-lg text-center w-full">
-                                {reminder.reminderName}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  ) : null}
-
-                  {/* Empty State - Only show if no reminders at all */}
-                  {(showPersonalReminders ? myUpcomingReminders.length === 0 && myPastReminders.length === 0 : upcomingReminders.length === 0 && dismissedReminders.length === 0) && (
-                    <div className="text-center py-8">
-                      <div className="w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                        <div className="w-8 h-8 bg-blue-500 rounded-full flex items-center justify-center">
-                          <span className="text-white text-lg">🔔</span>
-                        </div>
-                      </div>
-                      <h3 className="text-lg font-medium text-gray-900 mb-2">No reminders</h3>
-                      <p className="text-gray-500 text-sm">
-                        {showPersonalReminders
-                          ? "You have no personal reminders set for your assigned tasks."
-                          : "Set reminders when creating or editing tasks to see them here."
-                        }
                       </p>
                     </div>
                   )}
