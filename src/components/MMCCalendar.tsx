@@ -4562,22 +4562,21 @@ const MMCCalendar = () => {
                 </div>
               )}
 
+              {/* Activities and Search are member-only; guests only get Exit */}
+              {user && user !== 'guest' && (
+                <>
               {/* Separator */}
               <div className="text-gray-300 text-lg">|</div>
 
               {/* Recent Activities Button */}
               <div className="relative">
                 <button
-                  onClick={user !== 'guest' ? () => {
+                  onClick={() => {
                     setShowActivitiesDrawer(!showActivitiesDrawer);
                     if (!showActivitiesDrawer) ensureDrawerVisibleOnMobile();
-                  } : undefined}
-                  className={`relative p-2 rounded-lg transition-colors ${user !== 'guest'
-                    ? 'text-gray-600 hover:text-gray-900 hover:bg-gray-100 cursor-pointer'
-                    : 'text-gray-400 cursor-not-allowed'
-                    }`}
-                  title={user !== 'guest' ? "Recent Activities" : "Guest users cannot access activities"}
-                  disabled={user === 'guest'}
+                  }}
+                  className="relative p-2 rounded-lg transition-colors text-gray-600 hover:text-gray-900 hover:bg-gray-100 cursor-pointer"
+                  title="Recent Activities"
                 >
                   <div className="w-6 h-6 relative">
                     {/* Clock/Activity Icon */}
@@ -4596,9 +4595,8 @@ const MMCCalendar = () => {
               {/* Search Box - Hidden on mobile, shown on desktop */}
               <div className="relative search-container hidden 2xl:block">
                 <button
-                  onClick={user !== 'guest' ? handleSearchIconClick : undefined}
-                  disabled={user === 'guest'}
-                  className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition-colors disabled:cursor-not-allowed"
+                  onClick={handleSearchIconClick}
+                  className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
                   title="Search tasks"
                 >
                   <Search className="w-5 h-5" />
@@ -4614,10 +4612,9 @@ const MMCCalendar = () => {
                           type="text"
                           placeholder="Search tasks..."
                           value={searchQuery}
-                          onChange={user !== 'guest' ? (e) => handleSearch(e.target.value) : undefined}
-                          onFocus={user !== 'guest' ? () => searchQuery && setShowSearchResults(true) : undefined}
-                          disabled={user === 'guest'}
-                          className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:cursor-not-allowed"
+                          onChange={(e) => handleSearch(e.target.value)}
+                          onFocus={() => searchQuery && setShowSearchResults(true)}
+                          className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                           autoFocus
                         />
                       </div>
@@ -4663,6 +4660,8 @@ const MMCCalendar = () => {
                   </div>
                 )}
               </div>
+                </>
+              )}
 
               {user && user !== 'guest' && (
                 <button
