@@ -2311,6 +2311,11 @@ const MMCCalendar = () => {
 
       setEditingTask({
         ...taskData,
+        // Keep the series' own start date so "edit all occurrences" does not
+        // silently restart the series on whichever occurrence was clicked.
+        series_year: taskData.year,
+        series_month: taskData.month,
+        series_date: taskData.date,
         // Preserve the specific instance's date info so single-occurrence
         // edits save to the correct instance, not the first in the series
         ...(selectedTask.is_recurring_instance ? {
@@ -2614,6 +2619,9 @@ const MMCCalendar = () => {
       delete updatedTask.reminder_names; // UI state only
       delete updatedTask.reminder_custom_name; // UI state only
       delete updatedTask.custom_reminders; // UI state only
+      delete updatedTask.series_year; // UI state only
+      delete updatedTask.series_month; // UI state only
+      delete updatedTask.series_date; // UI state only
 
       const isRecurring = editingTask.is_recurring || editingTask.is_recurring_instance;
 
@@ -2680,10 +2688,42 @@ const MMCCalendar = () => {
           }
         }
       } else {
-        // For regular tasks or editing all recurring instances
+        // For regular tasks or editing all occurrences of a recurring task
         const taskIdToUpdate = editingTask.is_recurring_instance ? editingTask.parent_task_id : editingTask.id;
 
-        const { data, error } = await supabase.from('tasks').update(updatedTask).eq('id', taskIdToUpdate);
+        const seriesUpdate: any = { ...updatedTask };
+
+        // UI-only helpers that must never reach the database
+        delete seriesUpdate.series_year;
+        delete seriesUpdate.series_month;
+        delete seriesUpdate.series_date;
+
+        if (isRecurring) {
+          // This write targets the series row, so it must not keep the
+          // per-occurrence markers of whichever instance was clicked.
+          seriesUpdate.is_recurring = true;
+          seriesUpdate.is_recurring_instance = false;
+          seriesUpdate.is_modified_instance = false;
+          seriesUpdate.is_deleted_instance = false;
+          seriesUpdate.parent_task_id = null;
+          seriesUpdate.instance_key = null;
+
+          // The modal opens on the clicked occurrence's date. If those date
+          // fields were left untouched, keep the series' original start date;
+          // otherwise editing one occurrence would erase all earlier ones.
+          const dateUnchanged = selectedTask
+            && editingTask.year === selectedTask.year
+            && editingTask.month === selectedTask.month
+            && editingTask.date === selectedTask.date;
+
+          if (dateUnchanged && editingTask.series_year != null) {
+            seriesUpdate.year = editingTask.series_year;
+            seriesUpdate.month = editingTask.series_month;
+            seriesUpdate.date = editingTask.series_date;
+          }
+        }
+
+        const { data, error } = await supabase.from('tasks').update(seriesUpdate).eq('id', taskIdToUpdate);
 
         if (error) {
           console.error('Error updating task:', error);
@@ -6002,35 +6042,6 @@ const MMCCalendar = () => {
                         className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                       />
                     </div>
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Time</label>
-                      <div className="space-y-2">
-                        <div className="flex items-center">
-                          <input
-                            type="checkbox"
-                            id="is_all_day"
-                            checked={newTask.is_all_day}
-                            onChange={(e) => setNewTask((prev: any) => ({
-                              ...prev,
-                              is_all_day: e.target.checked,
-                              time: e.target.checked ? '' : prev.time || '09:00'
-                            }))}
-                            className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
-                          />
-                          <label htmlFor="is_all_day" className="ml-2 text-sm text-gray-700">
-                            All Day Event
-                          </label>
-                        </div>
-                        {!newTask.is_all_day && (
-                          <input
-                            type="time"
-                            value={newTask.time}
-                            onChange={(e) => setNewTask((prev: any) => ({ ...prev, time: e.target.value }))}
-                            className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                          />
-                        )}
-                      </div>
-                    </div>
                   </div>
                 )}
               </div>
@@ -6468,146 +6479,6 @@ const MMCCalendar = () => {
                 />
               </div>
 
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Reminders</label>
-                <div className="flex items-center space-x-2">
-                  <input
-                    type="checkbox"
-                    id="has_reminders"
-                    checked={newTask.has_reminders || false}
-                    onChange={(e) => setNewTask((prev: any) => ({ ...prev, has_reminders: e.target.checked }))}
-                    className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
-                  />
-                  <label htmlFor="has_reminders" className="text-sm text-gray-700">
-                    Set reminders for this task
-                  </label>
-                </div>
-                {newTask.has_reminders && (
-                  <div className="ml-6 space-y-3 border-l-2 border-gray-200 pl-4 mt-3">
-                    <div className="space-y-3">
-                      {[
-                        { value: '15min', label: '15 min before' },
-                        { value: '30min', label: '30 min before' },
-                        { value: '1hour', label: '1 hour before' },
-                        { value: '2hours', label: '2 hours before' },
-                        { value: '1day', label: '1 day before' },
-                        { value: '2days', label: '2 days before' },
-                        { value: '1week', label: '1 week before' }
-                      ].map((reminder) => (
-                        <div key={reminder.value} className="flex items-center space-x-3">
-                          <input
-                            type="checkbox"
-                            checked={newTask.reminder_times?.includes(reminder.value) || false}
-                            onChange={(e) => {
-                              const currentTimes = newTask.reminder_times || [];
-                              const newTimes = e.target.checked
-                                ? [...currentTimes, reminder.value]
-                                : currentTimes.filter((time: string) => time !== reminder.value);
-                              setNewTask((prev: any) => ({ ...prev, reminder_times: newTimes }));
-                            }}
-                            className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
-                          />
-                          <span className="text-sm text-gray-700 w-24">{reminder.label}</span>
-                          <input
-                            type="text"
-                            placeholder="Reminder name (optional)"
-                            value={newTask.reminder_names?.[reminder.value] || ''}
-                            onChange={(e) => {
-                              const currentNames = newTask.reminder_names || {};
-                              setNewTask((prev: any) => ({
-                                ...prev,
-                                reminder_names: {
-                                  ...currentNames,
-                                  [reminder.value]: e.target.value
-                                }
-                              }));
-                            }}
-                            className="flex-1 text-sm border border-gray-300 rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                            disabled={!newTask.reminder_times?.includes(reminder.value)}
-                          />
-                        </div>
-                      ))}
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-gray-600 mb-1">Custom reminder time</label>
-                      <div className="space-y-2">
-                        <input
-                          type="datetime-local"
-                          value={newTask.reminder_custom_time}
-                          onChange={(e) => setNewTask((prev: any) => ({ ...prev, reminder_custom_time: e.target.value }))}
-                          className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        />
-                        <input
-                          type="text"
-                          placeholder="Custom reminder name (optional)"
-                          value={newTask.reminder_custom_name || ''}
-                          onChange={(e) => setNewTask((prev: any) => ({ ...prev, reminder_custom_name: e.target.value }))}
-                          className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        />
-                      </div>
-                      <p className="text-xs text-gray-500 mt-1">Set a specific date and time for the reminder</p>
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between mb-2">
-                        <label className="block text-xs font-medium text-gray-600">Additional custom reminders</label>
-                        <button
-                          type="button"
-                          onClick={() => setNewTask((prev: any) => ({
-                            ...prev,
-                            custom_reminders: [...(prev.custom_reminders || []), { time: '', name: '' }]
-                          }))}
-                          className="flex items-center px-2 py-1 text-xs bg-blue-100 text-blue-700 rounded hover:bg-blue-200 transition-colors"
-                        >
-                          <Plus className="w-3 h-3 mr-1" />
-                          Add Reminder
-                        </button>
-                      </div>
-                      <div className="space-y-2">
-                        {newTask.custom_reminders?.map((reminder: any, index: number) => (
-                          <div key={index} className="flex items-center space-x-2">
-                            <input
-                              type="datetime-local"
-                              value={reminder.time}
-                              onChange={(e) => {
-                                const updatedReminders = [...(newTask.custom_reminders || [])];
-                                updatedReminders[index] = { ...reminder, time: e.target.value };
-                                setNewTask((prev: any) => ({ ...prev, custom_reminders: updatedReminders }));
-                              }}
-                              className="flex-1 border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                            />
-                            <input
-                              type="text"
-                              placeholder="Reminder name (optional)"
-                              value={reminder.name}
-                              onChange={(e) => {
-                                const updatedReminders = [...(newTask.custom_reminders || [])];
-                                updatedReminders[index] = { ...reminder, name: e.target.value };
-                                setNewTask((prev: any) => ({ ...prev, custom_reminders: updatedReminders }));
-                              }}
-                              className="flex-1 border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const updatedReminders = (newTask.custom_reminders || []).filter((_: any, i: number) => i !== index);
-                                setNewTask((prev: any) => ({ ...prev, custom_reminders: updatedReminders }));
-                              }}
-                              className="p-2 text-red-500 hover:text-red-700 hover:bg-red-50 rounded transition-colors"
-                            >
-                              <X className="w-4 h-4" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                      {newTask.custom_reminders?.length === 0 && (
-                        <p className="text-xs text-gray-500 mt-1">Click "Add Reminder" to create additional custom reminders</p>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
 
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Tags</label>
@@ -6821,7 +6692,7 @@ const MMCCalendar = () => {
                   <span className="text-sm text-gray-900">
                     {monthNames[selectedTask.month || currentDate.getMonth()]} {selectedTask.date}, {selectedTask.year || currentDate.getFullYear()}
                   </span>
-                  {selectedTask.is_multiday ? (
+                  {selectedTask.is_multiday && (
                     <>
                       <Calendar className="w-4 h-4 text-gray-400 ml-4" />
                       <span className="text-sm text-gray-900">
@@ -6830,16 +6701,6 @@ const MMCCalendar = () => {
                           'Multi-Day'
                         }
                       </span>
-                    </>
-                  ) : selectedTask.is_all_day ? (
-                    <>
-                      <Calendar className="w-4 h-4 text-gray-400 ml-4" />
-                      <span className="text-sm text-gray-900">All Day</span>
-                    </>
-                  ) : selectedTask.time && (
-                    <>
-                      <Clock className="w-4 h-4 text-gray-400 ml-4" />
-                      <span className="text-sm text-gray-900">{selectedTask.time}</span>
                     </>
                   )}
                 </div>
@@ -6908,42 +6769,6 @@ const MMCCalendar = () => {
                 </div>
               </div>
 
-              {selectedTask.reminders && selectedTask.reminders.filter((r: any) => !r.dismissed).length > 0 && (
-                <div>
-                  <label className="block text-xs font-medium text-gray-500 mb-1">REMINDERS</label>
-                  <div className="space-y-2">
-                    {selectedTask.reminders.filter((r: any) => !r.dismissed).map((reminder: any, index: number) => (
-                      <div key={index} className="flex items-center space-x-2 p-2 bg-gray-50 rounded-md">
-                        <Clock className="w-4 h-4 text-gray-400" />
-                        <div className="flex-1">
-                          <div className="flex items-center space-x-2">
-                            <span className="text-sm text-gray-900">
-                              {reminder.type === '15min' ? '15 min before' :
-                                reminder.type === '30min' ? '30 min before' :
-                                  reminder.type === '1hour' ? '1 hour before' :
-                                    reminder.type === '2hours' ? '2 hours before' :
-                                      reminder.type === '1day' ? '1 day before' :
-                                        reminder.type === '2days' ? '2 days before' :
-                                          reminder.type === '1week' ? '1 week before' :
-                                            'Custom reminder'}
-                            </span>
-                            {reminder.name && (
-                              <span className="text-sm font-medium text-blue-600">
-                                - {reminder.name}
-                              </span>
-                            )}
-                          </div>
-                          {reminder.type === 'custom' && reminder.custom_time && (
-                            <div className="text-xs text-gray-500">
-                              {new Date(reminder.custom_time).toLocaleString()}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
             <div className="flex space-x-3 mt-6">
               {user !== 'guest' && (
@@ -7222,35 +7047,6 @@ const MMCCalendar = () => {
                         onChange={(e) => setEditingTask((prev: any) => ({ ...prev, date: parseInt(e.target.value) }))}
                         className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                       />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Time</label>
-                      <div className="space-y-2">
-                        <div className="flex items-center">
-                          <input
-                            type="checkbox"
-                            id="edit_is_all_day"
-                            checked={editingTask.is_all_day}
-                            onChange={(e) => setEditingTask((prev: any) => ({
-                              ...prev,
-                              is_all_day: e.target.checked,
-                              time: e.target.checked ? '' : prev.time || '09:00'
-                            }))}
-                            className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
-                          />
-                          <label htmlFor="edit_is_all_day" className="ml-2 text-sm text-gray-700">
-                            All Day Event
-                          </label>
-                        </div>
-                        {!editingTask.is_all_day && (
-                          <input
-                            type="time"
-                            value={editingTask.time}
-                            onChange={(e) => setEditingTask((prev: any) => ({ ...prev, time: e.target.value }))}
-                            className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                          />
-                        )}
-                      </div>
                     </div>
                   </div>
                 )}
@@ -7669,146 +7465,6 @@ const MMCCalendar = () => {
                 />
               </div>
 
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Reminders</label>
-                <div className="flex items-center space-x-2">
-                  <input
-                    type="checkbox"
-                    id="edit_has_reminders"
-                    checked={editingTask.has_reminders || false}
-                    onChange={(e) => setEditingTask((prev: any) => ({ ...prev, has_reminders: e.target.checked }))}
-                    className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
-                  />
-                  <label htmlFor="edit_has_reminders" className="text-sm text-gray-700">
-                    Set reminders for this task
-                  </label>
-                </div>
-                {(editingTask.has_reminders || false) && (
-                  <div className="ml-6 space-y-3 border-l-2 border-gray-200 pl-4 mt-3">
-                    <div className="space-y-3">
-                      {[
-                        { value: '15min', label: '15 min before' },
-                        { value: '30min', label: '30 min before' },
-                        { value: '1hour', label: '1 hour before' },
-                        { value: '2hours', label: '2 hours before' },
-                        { value: '1day', label: '1 day before' },
-                        { value: '2days', label: '2 days before' },
-                        { value: '1week', label: '1 week before' }
-                      ].map((reminder) => (
-                        <div key={reminder.value} className="flex items-center space-x-3">
-                          <input
-                            type="checkbox"
-                            checked={editingTask.reminder_times?.includes(reminder.value) || false}
-                            onChange={(e) => {
-                              const currentTimes = editingTask.reminder_times || [];
-                              const newTimes = e.target.checked
-                                ? [...currentTimes, reminder.value]
-                                : currentTimes.filter((time: string) => time !== reminder.value);
-                              setEditingTask((prev: any) => ({ ...prev, reminder_times: newTimes }));
-                            }}
-                            className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
-                          />
-                          <span className="text-sm text-gray-700 w-24">{reminder.label}</span>
-                          <input
-                            type="text"
-                            placeholder="Reminder name (optional)"
-                            value={editingTask.reminder_names?.[reminder.value] || ''}
-                            onChange={(e) => {
-                              const currentNames = editingTask.reminder_names || {};
-                              setEditingTask((prev: any) => ({
-                                ...prev,
-                                reminder_names: {
-                                  ...currentNames,
-                                  [reminder.value]: e.target.value
-                                }
-                              }));
-                            }}
-                            className="flex-1 text-sm border border-gray-300 rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                            disabled={!editingTask.reminder_times?.includes(reminder.value)}
-                          />
-                        </div>
-                      ))}
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-gray-600 mb-1">Custom reminder time</label>
-                      <div className="space-y-2">
-                        <input
-                          type="datetime-local"
-                          value={editingTask.reminder_custom_time || ''}
-                          onChange={(e) => setEditingTask((prev: any) => ({ ...prev, reminder_custom_time: e.target.value }))}
-                          className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        />
-                        <input
-                          type="text"
-                          placeholder="Custom reminder name (optional)"
-                          value={editingTask.reminder_custom_name || ''}
-                          onChange={(e) => setEditingTask((prev: any) => ({ ...prev, reminder_custom_name: e.target.value }))}
-                          className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        />
-                      </div>
-                      <p className="text-xs text-gray-500 mt-1">Set a specific date and time for the reminder</p>
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between mb-2">
-                        <label className="block text-xs font-medium text-gray-600">Additional custom reminders</label>
-                        <button
-                          type="button"
-                          onClick={() => setEditingTask((prev: any) => ({
-                            ...prev,
-                            custom_reminders: [...(prev.custom_reminders || []), { time: '', name: '' }]
-                          }))}
-                          className="flex items-center px-2 py-1 text-xs bg-blue-100 text-blue-700 rounded hover:bg-blue-200 transition-colors"
-                        >
-                          <Plus className="w-3 h-3 mr-1" />
-                          Add Reminder
-                        </button>
-                      </div>
-                      <div className="space-y-2">
-                        {editingTask.custom_reminders?.map((reminder: any, index: number) => (
-                          <div key={index} className="flex items-center space-x-2">
-                            <input
-                              type="datetime-local"
-                              value={reminder.time}
-                              onChange={(e) => {
-                                const updatedReminders = [...(editingTask.custom_reminders || [])];
-                                updatedReminders[index] = { ...reminder, time: e.target.value };
-                                setEditingTask((prev: any) => ({ ...prev, custom_reminders: updatedReminders }));
-                              }}
-                              className="flex-1 border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                            />
-                            <input
-                              type="text"
-                              placeholder="Reminder name (optional)"
-                              value={reminder.name}
-                              onChange={(e) => {
-                                const updatedReminders = [...(editingTask.custom_reminders || [])];
-                                updatedReminders[index] = { ...reminder, name: e.target.value };
-                                setEditingTask((prev: any) => ({ ...prev, custom_reminders: updatedReminders }));
-                              }}
-                              className="flex-1 border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const updatedReminders = (editingTask.custom_reminders || []).filter((_: any, i: number) => i !== index);
-                                setEditingTask((prev: any) => ({ ...prev, custom_reminders: updatedReminders }));
-                              }}
-                              className="p-2 text-red-500 hover:text-red-700 hover:bg-red-50 rounded transition-colors"
-                            >
-                              <X className="w-4 h-4" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                      {editingTask.custom_reminders?.length === 0 && (
-                        <p className="text-xs text-gray-500 mt-1">Click "Add Reminder" to create additional custom reminders</p>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
 
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Tags</label>
