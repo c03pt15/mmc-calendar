@@ -5039,6 +5039,12 @@ const MMCCalendar = () => {
                               const isSingleDayBar = !task.is_multiday;
                               const showLeftCap = isStart || isSingleDayBar;
                               const showRightCap = isEnd || isSingleDayBar;
+                              // Uncapped sides have no 4px cap border and a -1px margin, so
+                              // their content would sit 5px further out than capped sides
+                              // (1-day vacations vs mid-span segments). The inner padding
+                              // below adds those 5px back (p-1/pl-[9px], 2xl:p-2/pl-[13px])
+                              // without changing the segment's outer box, keeping the
+                              // square, flush junctions between neighbouring days.
 
                               return (
                                 <div
@@ -5059,7 +5065,7 @@ const MMCCalendar = () => {
                                   onDragStart={user !== 'guest' && !task.is_multiday ? (e) => handleCalendarDragStart(e, task) : undefined}
                                   title={`${task.title}${isStart ? ' (Start)' : isEnd ? ' (End)' : ''}`}
                                 >
-                                  <div className="flex items-center justify-between w-full p-1 2xl:p-2 min-w-0">
+                                  <div className={`flex items-center justify-between w-full p-1 2xl:p-2 min-w-0 ${showLeftCap ? '' : 'pl-[9px] 2xl:pl-[13px]'} ${showRightCap ? '' : 'pr-[9px] 2xl:pr-[13px]'}`}>
                                     <div className="flex items-center space-x-1 min-w-0 flex-1">
                                       <div className="text-xs font-medium truncate min-w-0 flex-1">
                                         {task.title}
