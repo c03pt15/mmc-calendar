@@ -28,6 +28,28 @@ const isVacationTask = (task: any): boolean =>
   String(task?.category || '').trim().toLowerCase().startsWith('vacation') ||
   String(task?.type || '').trim().toLowerCase().startsWith('vacation');
 
+// Month view: multi-day entries and all vacations (even 1-day ones) render
+// as slim bars at the top of the day cell.
+const isSlimBarTask = (task: any): boolean =>
+  Boolean(task?.is_multiday) || isVacationTask(task);
+
+const getTaskStartTime = (task: any): number => {
+  if (task?.start_date) {
+    const time = new Date(task.start_date + 'T00:00:00').getTime();
+    if (!Number.isNaN(time)) return time;
+  }
+  const time = new Date(task?.year ?? 0, task?.month ?? 0, task?.date ?? 1).getTime();
+  return Number.isNaN(time) ? 0 : time;
+};
+
+const getTaskEndTime = (task: any): number => {
+  if (task?.end_date) {
+    const time = new Date(task.end_date + 'T00:00:00').getTime();
+    if (!Number.isNaN(time)) return time;
+  }
+  return getTaskStartTime(task);
+};
+
 // Stable sort: vacation-like categories first, everything else keeps its
 // existing (database) order.
 const sortCategoriesWithVacationFirst = (categories: any[]): any[] =>
@@ -1436,6 +1458,23 @@ const MMCCalendar = () => {
     return tasks;
   }, [allTasksWithRecurring, selectedFilters, selectedTeamMember]);
 
+  // Slim-bar order for a day: multi-day spans first, earliest start first
+  // (longer spans first on a tie), so a span holds the same row across all
+  // its days instead of being bumped down by a 1-day vacation. The sort is
+  // stable, so remaining ties keep getTasksForDate's vacation/category order.
+  const getSlimBarTasksForDate = useCallback((date: number) => {
+    return getTasksForDate(date)
+      .filter(isSlimBarTask)
+      .sort((a, b) => {
+        if (a.is_multiday !== b.is_multiday) return a.is_multiday ? -1 : 1;
+        const startDifference = getTaskStartTime(a) - getTaskStartTime(b);
+        if (startDifference !== 0) return startDifference;
+        const endDifference = getTaskEndTime(b) - getTaskEndTime(a);
+        if (endDifference !== 0) return endDifference;
+        return 0;
+      });
+  }, [getTasksForDate]);
+
   // Helper functions for drawer content
   const getOverdueTasks = useCallback(() => {
     // Use actual current date for overdue calculation
@@ -1893,6 +1932,22 @@ const MMCCalendar = () => {
   const toggleFilter = (filter: string) => {
     setSelectedFilters(prev => ({ ...prev, [filter]: !prev[filter] }));
   };
+
+  // Check/uncheck every category. Uses the full category list (not just
+  // the visible sidebar filters) so the hidden Uncategorized entries are
+  // included too.
+  const setAllFilters = (checked: boolean) => {
+    setSelectedFilters(prev => {
+      const updated = { ...prev };
+      categories.forEach(category => {
+        updated[category.name] = checked;
+      });
+      return updated;
+    });
+  };
+
+  const clearAllFilters = () => setAllFilters(false);
+  const selectAllFilters = () => setAllFilters(true);
 
   const handleTeamMemberClick = (memberId: number | null) => {
     setSelectedTeamMember(selectedTeamMember === memberId ? null : memberId);
@@ -4356,7 +4411,25 @@ const MMCCalendar = () => {
           )}
           {/* Filters */}
           <div className="mb-6">
-            <h3 className="text-sm font-medium text-gray-900 mb-3">Filters</h3>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-medium text-gray-900">Filters</h3>
+              <div className="flex items-center space-x-3">
+                <button
+                  type="button"
+                  onClick={selectAllFilters}
+                  className="text-xs text-blue-600 hover:text-blue-800"
+                >
+                  Select all
+                </button>
+                <button
+                  type="button"
+                  onClick={clearAllFilters}
+                  className="text-xs text-blue-600 hover:text-blue-800"
+                >
+                  Clear all
+                </button>
+              </div>
+            </div>
             <div className="space-y-2">
               {orderedCategories
                 .filter(category => !isUncategorizedCategory(category))
@@ -4935,10 +5008,10 @@ const MMCCalendar = () => {
                             )}
                           </div>
                         </div>
-                        {/* Multi-day tasks container with negative margin */}
-                        {getTasksForDate(day).filter(task => task.is_multiday).length > 0 && (
+                        {/* Slim bars at top of day: multi-day entries and all vacations */}
+                        {getSlimBarTasksForDate(day).length > 0 && (
                           <div className="space-y-1 mb-2" style={{ margin: '0px -7px' }}>
-                            {getTasksForDate(day).filter(task => task.is_multiday).map((task, index) => {
+                            {getSlimBarTasksForDate(day).map((task, index) => {
                               let isStart = false;
                               let isEnd = false;
                               let isMiddle = false;
@@ -4960,21 +5033,30 @@ const MMCCalendar = () => {
                                 isMiddle = true;
                               }
 
+                              // 1-day vacations have no start/end dates: cap both ends
+                              // so the bar looks complete, and keep them draggable
+                              // like regular cards (multi-day ranges are not).
+                              const isSingleDayBar = !task.is_multiday;
+                              const showLeftCap = isStart || isSingleDayBar;
+                              const showRightCap = isEnd || isSingleDayBar;
+
                               return (
                                 <div
                                   key={`multiday-${task.id}-${day}`}
-                                  className={`h-6 ${task.color} cursor-pointer hover:opacity-80 relative flex items-center border-t-4 border-b-4 ${isStart ? 'border-l-4' : ''
-                                    } ${isEnd ? 'border-r-4' : ''} ${task.status === 'completed' ? 'opacity-50' : ''
+                                  className={`h-6 ${task.color} ${task.is_multiday ? 'cursor-pointer' : 'cursor-move'} hover:opacity-80 relative flex items-center border-t-4 border-b-4 ${showLeftCap ? 'border-l-4' : ''
+                                    } ${showRightCap ? 'border-r-4' : ''} ${task.status === 'completed' ? 'opacity-50' : ''
                                     } ${draggedTask?.id === task.id ? 'opacity-50' : ''} rounded-none`}
                                   style={{
-                                    marginLeft: isStart ? '0' : '-1px',
-                                    marginRight: isEnd ? '0' : '-1px',
+                                    marginLeft: showLeftCap ? '0' : '-1px',
+                                    marginRight: showRightCap ? '0' : '-1px',
                                     zIndex: 10
                                   }}
                                   onClick={user !== 'guest' ? (e) => {
                                     e.stopPropagation();
                                     handleTaskClick(task);
                                   } : undefined}
+                                  draggable={user !== 'guest' && !task.is_multiday}
+                                  onDragStart={user !== 'guest' && !task.is_multiday ? (e) => handleCalendarDragStart(e, task) : undefined}
                                   title={`${task.title}${isStart ? ' (Start)' : isEnd ? ' (End)' : ''}`}
                                 >
                                   <div className="flex items-center justify-between w-full p-1 2xl:p-2 min-w-0">
@@ -5015,8 +5097,8 @@ const MMCCalendar = () => {
                         )}
 
                         {/* Regular tasks container with normal spacing */}
-                        <div className={`space-y-1 ${getTasksForDate(day).filter(task => task.is_multiday).length > 0 ? 'mt-3' : ''}`}>
-                          {getTasksForDate(day).filter(task => !task.is_multiday).map((task, index) => {
+                        <div className={`space-y-1 ${getSlimBarTasksForDate(day).length > 0 ? 'mt-3' : ''}`}>
+                          {getTasksForDate(day).filter(task => !isSlimBarTask(task)).map((task, index) => {
                             const slot = Number(task.time_slot);
                             const hasSlot = Number.isInteger(slot) && slot >= 1 && slot <= 5;
 
@@ -5970,7 +6052,7 @@ const MMCCalendar = () => {
                   />
                   <span className="text-xs text-gray-500">
                     {newTask.time_slot
-                      ? `Slot ${newTask.time_slot} - click the same star to clear`
+                      ? 'Click the same star to clear'
                       : 'Click a star to set the slot'}
                   </span>
                 </div>
@@ -6989,7 +7071,7 @@ const MMCCalendar = () => {
                   />
                   <span className="text-xs text-gray-500">
                     {editingTask.time_slot
-                      ? `Slot ${editingTask.time_slot} - click the same star to clear`
+                      ? 'Click the same star to clear'
                       : 'Click a star to set the slot'}
                   </span>
                 </div>
