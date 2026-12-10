@@ -15,6 +15,15 @@ const isVacationCategory = (category: any): boolean =>
     String(value || '').trim().toLowerCase().startsWith('vacation')
   );
 
+// Uncategorized is hidden from the left sidebar filters: only a few legacy
+// entries still use it, and new entries should always be categorized. The
+// category itself is kept (admin management, entry forms, filter state), so
+// those remaining entries stay visible and simply can't be toggled off.
+const isUncategorizedCategory = (category: any): boolean =>
+  [category?.name, category?.display_name, category?.type].some(value =>
+    String(value || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '') === 'uncategorized'
+  );
+
 const isVacationTask = (task: any): boolean =>
   String(task?.category || '').trim().toLowerCase().startsWith('vacation') ||
   String(task?.type || '').trim().toLowerCase().startsWith('vacation');
@@ -4349,7 +4358,9 @@ const MMCCalendar = () => {
           <div className="mb-6">
             <h3 className="text-sm font-medium text-gray-900 mb-3">Filters</h3>
             <div className="space-y-2">
-              {orderedCategories.map(category => (
+              {orderedCategories
+                .filter(category => !isUncategorizedCategory(category))
+                .map(category => (
                 <label key={category.name} className="flex items-center space-x-2 cursor-pointer">
                   <input
                     type="checkbox"
