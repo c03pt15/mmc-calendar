@@ -57,6 +57,7 @@
 - start_date (date)
 - end_date (date)
 - last_email_sent (timestamp with time zone)
+- time_slot (smallint, 1-5 or null; ordinal posting slot used for social and email)
 - email_reminder_count (integer)
 - assignees (integer[])
 - reminders (jsonb)

@@ -8,6 +8,57 @@ const priorityConfig: { [key: string]: { color: string, icon: string, label: str
   low: { color: 'bg-green-100 text-green-800 border-green-200', icon: '🟢', label: 'Low' }
 };
 
+// 1-5 timeslot indicator. null means "no slot set".
+// Interactive in the entry modals, read-only in the calendar grid.
+const TimeslotStars = ({
+  value,
+  onChange,
+  className = 'text-base',
+  readOnly = false
+}: {
+  value?: number | null;
+  onChange?: (value: number | null) => void;
+  className?: string;
+  readOnly?: boolean;
+}) => {
+  const slot = Number(value) || 0;
+
+  return (
+    <div
+      className={`flex items-center ${className}`}
+      role={readOnly ? 'img' : 'group'}
+      aria-label={slot ? `Timeslot ${slot} of 5` : 'No timeslot set'}
+    >
+      {[1, 2, 3, 4, 5].map(star => {
+        const filled = star <= slot;
+        const glyph = filled ? '★' : '☆';
+
+        if (readOnly) {
+          return (
+            <span key={star} className={`leading-none ${filled ? 'text-amber-500' : 'text-gray-300'}`}>
+              {glyph}
+            </span>
+          );
+        }
+
+        return (
+          <button
+            key={star}
+            type="button"
+            onClick={() => onChange?.(slot === star ? null : star)}
+            title={slot === star ? 'Clear timeslot' : `Set timeslot ${star} of 5`}
+            aria-label={slot === star ? 'Clear timeslot' : `Set timeslot ${star} of 5`}
+            aria-pressed={filled}
+            className={`leading-none px-0.5 transition-colors ${filled ? 'text-amber-500 hover:text-amber-400' : 'text-gray-300 hover:text-amber-400'}`}
+          >
+            {glyph}
+          </button>
+        );
+      })}
+    </div>
+  );
+};
+
 // Pure function for generating recurring instances - outside component to avoid circular dependencies
 const generateRecurringInstances = (tasks: any[], targetMonth: number, targetYear: number, deletedInstances: Set<string>) => {
   const instances: any[] = [];
@@ -379,6 +430,7 @@ const MMCCalendar = () => {
     status: 'planned',
     priority: 'medium',
     is_recurring: false,
+    time_slot: null,
     recurring_pattern: '',
     recurring_interval: 1,
     recurring_unit: '',
@@ -1503,6 +1555,21 @@ const MMCCalendar = () => {
     return config.display_name || task.type || 'Uncategorized';
   };
 
+  // Compact read-only timeslot stars for calendar cells. Unset entries show nothing.
+  const getStarBadge = (task: any, className = '') => {
+    const slot = Number(task.time_slot);
+    if (!Number.isInteger(slot) || slot < 1 || slot > 5) return null;
+
+    return (
+      <span
+        className={`text-[9px] leading-none text-gray-700 ${className}`}
+        title={`Timeslot ${slot}`}
+      >
+        {'★'.repeat(slot)}
+      </span>
+    );
+  };
+
   // Check if current user is admin (Ghislain Girard - both accounts)
   const isAdmin = useMemo(() => {
     // Check by team member ID (Ghislain Girard has ID 2)
@@ -1808,6 +1875,7 @@ const MMCCalendar = () => {
       assignees: [],
       status: 'planned',
       priority: 'medium',
+      time_slot: null,
       comments: '',
       tags: [],
       created_by: user && user !== 'guest' ? loggedInUserTeamMemberId : null,
@@ -1839,6 +1907,7 @@ const MMCCalendar = () => {
       assignees: [],
       status: 'planned',
       priority: 'medium',
+      time_slot: null,
       comments: '',
       tags: [],
       created_by: user && user !== 'guest' ? loggedInUserTeamMemberId : null,
@@ -2069,6 +2138,7 @@ const MMCCalendar = () => {
         ...cleanedTask,
         color: getCategoryConfig(newTask.category).color,
         created_by: newTask.created_by,
+        time_slot: newTask.time_slot ?? null,
         reminders: reminders
       };
 
@@ -2256,6 +2326,8 @@ const MMCCalendar = () => {
         reminder_names: reminderNames,
         reminder_custom_name: taskData.reminders?.find((r: any) => r.type === 'custom' && !r.dismissed)?.name || '',
         custom_reminders: customReminders,
+        // Show the timeslot the user sees on this occurrence, not the series default
+        time_slot: selectedTask.time_slot ?? taskData.time_slot ?? null,
         has_reminders: taskData.reminders && taskData.reminders.some((r: any) => !r.dismissed)
       });
       setEditMode('all'); // Set to edit all instances
@@ -2283,6 +2355,7 @@ const MMCCalendar = () => {
       assignees: selectedTask.assignees || [],
       status: 'planned',
       priority: selectedTask.priority || 'medium',
+      time_slot: selectedTask.time_slot ?? null,
       comments: selectedTask.comments || '',
       tags: selectedTask.tags || [],
       created_by: user && user !== 'guest' ? loggedInUserTeamMemberId : null,
@@ -2348,7 +2421,7 @@ const MMCCalendar = () => {
   const exportToCSV = () => {
     const allTasksFlat = Object.values(allTasks).flat();
     const csvContent = [
-      ['Title', 'Description', 'Type', 'Category', 'Date', 'Month', 'Year', 'Time', 'Assignee', 'Status', 'Priority'],
+      ['Title', 'Description', 'Type', 'Category', 'Date', 'Month', 'Year', 'Time', 'Assignee', 'Status', 'Priority', 'Timeslot'],
       ...allTasksFlat.map(task => [
         task.title,
         task.description,
@@ -2360,7 +2433,8 @@ const MMCCalendar = () => {
         task.time || '',
         getAssigneesDisplay(task),
         task.status,
-        task.priority || 'medium'
+        task.priority || 'medium',
+        task.time_slot ?? ''
       ])
     ].map(row => row.map(field => `"${field}"`).join(',')).join('\n');
 
@@ -2529,6 +2603,7 @@ const MMCCalendar = () => {
       const updatedTask = {
         ...cleanedTask,
         color: getCategoryConfig(editingTask.category).color,
+        time_slot: cleanedTask.time_slot ?? null,
         reminders: reminders
       };
 
@@ -4844,6 +4919,7 @@ const MMCCalendar = () => {
                                       </div>
                                     </div>
                                     <div className="flex items-center space-x-1 flex-shrink-0 ml-1">
+                                      {getStarBadge(task)}
                                       {task.priority && task.priority !== 'medium' && (
                                         <span className="text-xs">
                                           {priorityConfig[task.priority]?.icon || '🟡'}
@@ -4860,6 +4936,9 @@ const MMCCalendar = () => {
                         {/* Regular tasks container with normal spacing */}
                         <div className={`space-y-1 ${getTasksForDate(day).filter(task => task.is_multiday).length > 0 ? 'mt-3' : ''}`}>
                           {getTasksForDate(day).filter(task => !task.is_multiday).map((task, index) => {
+                            const slot = Number(task.time_slot);
+                            const hasSlot = Number.isInteger(slot) && slot >= 1 && slot <= 5;
+
                             return (
                               <div
                                 key={task.id}
@@ -4882,6 +4961,7 @@ const MMCCalendar = () => {
                                     <div className="w-full h-0.5 bg-gray-600 transform rotate-12"></div>
                                   </div>
                                 )}
+                                {getStarBadge(task, 'absolute bottom-1 right-1 pointer-events-none')}
                                 <div className="flex items-center justify-between min-w-0">
                                   <div className={`font-medium truncate min-w-0 flex-1 ${task.status === 'completed' ? 'text-gray-500' : ''
                                     }`}>{task.title}</div>
@@ -4899,9 +4979,9 @@ const MMCCalendar = () => {
                                 <div className={`${task.status === 'completed' ? 'text-gray-400' : 'text-gray-600'
                                   }`}>{getTaskCategoryDisplayName(task)}</div>
                                 <div className={`${task.status === 'completed' ? 'text-gray-400' : 'text-gray-500'
-                                  }`}>{getAssigneesDisplay(task)}</div>
+                                  } ${hasSlot ? 'pr-12' : ''}`}>{getAssigneesDisplay(task)}</div>
                                 {task.tags && task.tags.length > 0 && (
-                                  <div className="flex flex-wrap gap-0.5 sm:gap-1 mt-1">
+                                  <div className={`flex flex-wrap gap-0.5 sm:gap-1 mt-1 ${hasSlot ? 'pr-12' : ''}`}>
                                     {task.tags.slice(0, 2).map((tag: string, index: number) => (
                                       <span
                                         key={index}
@@ -5795,6 +5875,24 @@ const MMCCalendar = () => {
                   rows={2}
                   placeholder="Enter task description"
                 />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Timeslot
+                  <span className="ml-2 text-xs font-normal text-gray-500">Optional</span>
+                </label>
+                <div className="flex items-center space-x-3">
+                  <TimeslotStars
+                    value={newTask.time_slot}
+                    onChange={(time_slot) => setNewTask((prev: any) => ({ ...prev, time_slot }))}
+                    className="text-xl"
+                  />
+                  <span className="text-xs text-gray-500">
+                    {newTask.time_slot
+                      ? `Slot ${newTask.time_slot} - click the same star to clear`
+                      : 'Click a star to set the slot'}
+                  </span>
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
@@ -6747,6 +6845,18 @@ const MMCCalendar = () => {
                 </div>
               </div>
 
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1">TIMESLOT</label>
+                {selectedTask.time_slot ? (
+                  <div className="flex items-center space-x-2">
+                    <TimeslotStars value={selectedTask.time_slot} readOnly />
+                    <span className="text-sm text-gray-600">Slot {selectedTask.time_slot}</span>
+                  </div>
+                ) : (
+                  <span className="text-sm text-gray-500">Not set</span>
+                )}
+              </div>
+
               {selectedTask.comments && (
                 <div>
                   <label className="block text-xs font-medium text-gray-500 mb-1">COMMENTS</label>
@@ -6986,6 +7096,24 @@ const MMCCalendar = () => {
                   rows={3}
                   placeholder="Enter task description"
                 />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Timeslot
+                  <span className="ml-2 text-xs font-normal text-gray-500">Optional</span>
+                </label>
+                <div className="flex items-center space-x-3">
+                  <TimeslotStars
+                    value={editingTask.time_slot}
+                    onChange={(time_slot) => setEditingTask((prev: any) => ({ ...prev, time_slot }))}
+                    className="text-xl"
+                  />
+                  <span className="text-xs text-gray-500">
+                    {editingTask.time_slot
+                      ? `Slot ${editingTask.time_slot} - click the same star to clear`
+                      : 'Click a star to set the slot'}
+                  </span>
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>

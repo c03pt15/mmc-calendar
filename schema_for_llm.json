@@ -234,6 +234,10 @@
                     "type": "timestamp with time zone"
                 },
                 {
+                    "name": "time_slot",
+                    "type": "smallint"
+                },
+                {
                     "name": "email_reminder_count",
                     "type": "integer"
                 },
