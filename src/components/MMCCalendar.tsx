@@ -8,6 +8,24 @@ const priorityConfig: { [key: string]: { color: string, icon: string, label: str
   low: { color: 'bg-green-100 text-green-800 border-green-200', icon: '🟢', label: 'Low' }
 };
 
+// Vacation is pinned to the top: first in the sidebar filter list, and
+// first among the entries shown in a day slot (see getTasksForDate).
+const isVacationCategory = (category: any): boolean =>
+  [category?.name, category?.display_name, category?.type].some(value =>
+    String(value || '').trim().toLowerCase().startsWith('vacation')
+  );
+
+const isVacationTask = (task: any): boolean =>
+  String(task?.category || '').trim().toLowerCase().startsWith('vacation') ||
+  String(task?.type || '').trim().toLowerCase().startsWith('vacation');
+
+// Stable sort: vacation-like categories first, everything else keeps its
+// existing (database) order.
+const sortCategoriesWithVacationFirst = (categories: any[]): any[] =>
+  [...categories].sort((a, b) =>
+    Number(isVacationCategory(b)) - Number(isVacationCategory(a))
+  );
+
 // 1-5 timeslot indicator. null means "no slot set".
 // Interactive in the entry modals, read-only in the calendar grid.
 const TimeslotStars = ({
@@ -363,6 +381,11 @@ const MMCCalendar = () => {
   const [editMode, setEditMode] = useState<'single' | 'all'>('single'); // For recurring task editing
   const [showMobileNotification, setShowMobileNotification] = useState(false);
   const [categories, setCategories] = useState<any[]>([]);
+  // Canonical category order for display: Vacation first, the rest as loaded.
+  const orderedCategories = useMemo(
+    () => sortCategoriesWithVacationFirst(categories),
+    [categories]
+  );
   const [showCustomCategoryModal, setShowCustomCategoryModal] = useState(false);
   const [customCategory, setCustomCategory] = useState({
     name: '',
@@ -1369,12 +1392,19 @@ const MMCCalendar = () => {
 
     // Order items the same way the sidebar filters are ordered (by category),
     // then alphabetically by title so the day layout stays stable.
+    // Vacation is pinned first, so it comes out on top in a day slot.
     const categoryRank = (task: any) => {
-      const index = categories.findIndex(category => category.name === task.category);
-      return index === -1 ? categories.length : index;
+      if (isVacationTask(task)) return -1;
+      const index = orderedCategories.findIndex(category => category.name === task.category);
+      return index === -1 ? orderedCategories.length : index;
     };
 
     return [...tasks].sort((a, b) => {
+      // Vacation always appears first in a day slot.
+      const aIsVacation = isVacationTask(a);
+      const bIsVacation = isVacationTask(b);
+      if (aIsVacation !== bIsVacation) return aIsVacation ? -1 : 1;
+
       // Keep multi-day items grouped first so their bar rendering stays contiguous
       if (a.is_multiday !== b.is_multiday) return a.is_multiday ? -1 : 1;
 
@@ -1383,7 +1413,7 @@ const MMCCalendar = () => {
 
       return (a.title || '').localeCompare(b.title || '');
     });
-  }, [allTasksWithRecurring, selectedFilters, selectedTeamMember, currentDate, categories]);
+  }, [allTasksWithRecurring, selectedFilters, selectedTeamMember, currentDate, orderedCategories]);
 
   const getAllFilteredTasks = useCallback(() => {
     let tasks = allTasksWithRecurring.filter(task =>
@@ -4319,7 +4349,7 @@ const MMCCalendar = () => {
           <div className="mb-6">
             <h3 className="text-sm font-medium text-gray-900 mb-3">Filters</h3>
             <div className="space-y-2">
-              {categories.map(category => (
+              {orderedCategories.map(category => (
                 <label key={category.name} className="flex items-center space-x-2 cursor-pointer">
                   <input
                     type="checkbox"
@@ -4437,7 +4467,7 @@ const MMCCalendar = () => {
                     <div>
                       <h4 className="text-xs font-medium text-blue-700 mb-2 uppercase tracking-wide">Category Management</h4>
                       <div className="space-y-2">
-                        {categories.map(category => (
+                        {orderedCategories.map(category => (
                           <div key={category.id} className="flex items-center justify-between p-2 bg-white rounded-lg border border-blue-100">
                             <div className="flex items-center space-x-2 flex-1">
                               <div
@@ -6061,7 +6091,7 @@ const MMCCalendar = () => {
                       className="flex-1 border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
                       <option value="">Select Category</option>
-                      {categories.map((category) => (
+                      {orderedCategories.map((category) => (
                         <option key={category.name} value={category.name}>
                           {category.display_name}
                         </option>
@@ -7077,7 +7107,7 @@ const MMCCalendar = () => {
                     className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
                     <option value="">Select Category</option>
-                    {categories.map((category) => (
+                    {orderedCategories.map((category) => (
                       <option key={category.name} value={category.name}>
                         {category.display_name}
                       </option>
